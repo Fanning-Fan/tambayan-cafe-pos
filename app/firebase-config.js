@@ -1,14 +1,13 @@
-// Tambayan Cafe - Firebase Web Configuration
-// Paste your Firebase project's firebaseConfig object below (or send it in chat to have it filled in).
-// While apiKey is empty, the POS and QR Menu continue running in Phase 1 Offline/View-Only mode.
+// Tambayan Cafe - Firebase Web Configuration (Connected to tambayan-cafe-pos)
+// Note: Firebase Web apiKey/appId are public client identifiers protected by Firebase Auth & Firestore Security Rules.
 
 window.TAMBAYAN_FIREBASE_CONFIG = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyA5g2VFXVn6M6xP2CHaHI0v0VCkL0LtTo0",
+  authDomain: "tambayan-cafe-pos.firebaseapp.com",
+  projectId: "tambayan-cafe-pos",
+  storageBucket: "tambayan-cafe-pos.firebasestorage.app",
+  messagingSenderId: "272265714400",
+  appId: "1:272265714400:web:3b0569e9b39ef853cd4e85"
 };
 
 // Default email mapped behind the scenes to your Staff PIN login in Firebase Authentication
