@@ -951,13 +951,10 @@
             <div class="qr-pay-box cash-unpaid">${payLabel}</div>
             <div class="order-items-list">${itemsHtml}</div>
             <div style="display:flex;flex-direction:column;gap:6px;margin-top:auto;">
+              <button class="btn-status btn-ready" style="width:100%;font-size:14.5px;" data-qrpay="${o.id}" title="Collect Cash, GCash, Maya, or Card at counter & start prep">✅ Receive Payment</button>
               <div style="display:flex;gap:6px;">
-                <button class="btn-status btn-ready" data-qrcash="${o.id}" title="Collect Cash payment (with change calculator) & start prep">✅ Payment Received</button>
-                <button class="btn-status btn-complete" style="background:var(--blue);" data-qrgcash="${o.id}" title="Record GCash payment & start prep">📱 GCash Payment</button>
-              </div>
-              <div style="display:flex;gap:6px;">
-                <button class="btn-secondary" style="flex:1;min-height:40px;padding:8px 12px;" data-qredit="${o.id}" title="Open in Register to edit items or apply Senior/PWD discount">✏️ Edit</button>
-                <button class="btn-secondary" style="min-height:40px;padding:8px 14px;color:var(--red);border-color:var(--red);" data-qrdecline="${o.id}" title="Decline / Cancel order">✕</button>
+                <button class="btn-status btn-complete" style="flex:1;" data-qredit="${o.id}" title="Open in Register to edit items or apply Senior/PWD discount">✏️ Edit / Add Discount</button>
+                <button class="btn-secondary" style="min-height:42px;padding:8px 14px;color:var(--red);border-color:var(--red);" data-qrdecline="${o.id}" title="Decline / Cancel order">✕</button>
               </div>
             </div>
           </div>
@@ -982,21 +979,12 @@
         renderCart();
       }
 
-      incGrid.querySelectorAll("button[data-qrcash]").forEach((btn) => {
+      incGrid.querySelectorAll("button[data-qrpay]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const ord = orders.find((x) => x.id === btn.dataset.qrcash);
+          const ord = orders.find((x) => x.id === btn.dataset.qrpay);
           if (!ord) return;
           loadQrOrderIntoCart(ord);
           openCheckoutModal("Cash");
-        });
-      });
-
-      incGrid.querySelectorAll("button[data-qrgcash]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const ord = orders.find((x) => x.id === btn.dataset.qrgcash);
-          if (!ord) return;
-          loadQrOrderIntoCart(ord);
-          openCheckoutModal("GCash");
         });
       });
 
