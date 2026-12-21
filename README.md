@@ -6,6 +6,7 @@ Offline-first **Progressive Web App (PWA)** built for **Tambayan Cafe** — runs
 - **`app/index.html`** — Tablet POS (Register, Customer-Name Order Queue, Cash/GCash/Maya/Bank Checkout, Sales CSV Export, Menu Editor & Offline QR Standee Printer)
 - **`app/menu.html`** — Customer QR Digital Menu (Fast mobile menu with category filters, search & "My Order List" bill estimator)
 - **`DEPLOY_FREE_GUIDE.md`** — 1-minute ₱0 setup for iPad, Samsung tablets, and public QR hosting
+- **`PHASE2_QR_ORDERING_PLAN.md`** — Full Phase 2 QR Phone Self-Ordering blueprint (Firebase real-time sync, GCash Ref # verification, live customer status tracker & Staff PIN security)
 
 ## Folder Structure
 - `app/` — Ready-to-run & ready-to-deploy POS + QR Menu web app (all 135 Tambayan Cafe items pre-loaded!)
