@@ -1,0 +1,115 @@
+category,item_name,price_php,options_or_modifiers,notes
+Classic Coffees,Americano,129,Hot / Iced,
+Classic Coffees,Cortado,129,Hot / Iced,
+Classic Coffees,Flat White,129,Hot / Iced,
+Classic Coffees,Latte,139,Hot / Iced,Espresso balanced with silky steamed milk
+Classic Coffees,Cappuccino,139,Hot / Iced,
+Classic Coffees,Macchiato,129,Hot / Iced,
+Coffee Dessert,Affogato,169,,Vanilla ice cream topped with freshly brewed espresso
+Coffee Specials,Caramel Latte,149,Hot / Iced,
+Coffee Specials,Salted Caramel Latte,149,Hot / Iced,
+Coffee Specials,Chocolate Mocha Latte,149,Hot / Iced,
+Coffee Specials,White Mocha Latte,149,Hot / Iced,
+Coffee Specials,Spanish Latte,159,Hot / Iced,
+Coffee Specials,Butterscotch Latte,149,Hot / Iced,
+Coffee Specials,Macadamia Nut Latte,149,Hot / Iced,
+Coffee Specials,Vanilla Latte,159,Hot / Iced,
+Coffee Specials,Strawberry Latte,159,Hot / Iced,
+Coffee Specials,Kokonut Latte,149,Hot / Iced,
+Coffee Specials,Cheesecake Latte,149,Hot / Iced,
+Coffee Specials,Peach Garden Latte,159,Hot / Iced,
+Coffee Specials,Pecan Praline Latte,149,Hot / Iced,
+Coffee Specials,Roasted Almond Latte,149,Hot / Iced,
+Coffee Specials,Caramel Macchiato,149,Hot / Iced,
+Coffee Specials,Salted Caramel Macchiato,149,Hot / Iced,
+Matcha Series,Matcha Latte,190,Hot / Iced,
+Matcha Series,Ube Matcha Latte,210,,
+Matcha Series,Dirty Matcha,230,,
+Matcha Series,Strawberry Matcha,210,,
+Matcha Series,Blueberry Matcha,210,,
+Milk Cloud Foam Series,Caramel Drift,99,,Salted cold foam series
+Milk Cloud Foam Series,Golden Butterscotch,99,,Salted cold foam series
+Milk Cloud Foam Series,Salted Caramel Sky,99,,Salted cold foam series
+Milk Cloud Foam Series,Chocolaty Drift,99,,Salted cold foam series
+Milk Cloud Foam Series,Cheezy Cheesecake,99,,Salted cold foam series
+Milk Cloud Foam Series,Pink Strawberry Cloud,99,,Salted cold foam series
+Milk Cloud Foam Series,Blueberry Midnight Sky,99,,Salted cold foam series
+Milk Cloud Foam Series,Green Apple Cloud,99,,Salted cold foam series
+Milk Cloud Foam Series,Blue Lemon Horizon,99,,Salted cold foam series
+Milk Cloud Foam Series,Hawaiian Macadamia Cloud,99,,Salted cold foam series
+Milk Cloud Foam Series,Toasted Almond Cloud,99,,Salted cold foam series
+Milk Cloud Foam Series,Sweet Peach Garden Cloud,99,,Salted cold foam series
+Milk Cloud Foam Series,Coconut Paraiso Cloud,99,,Salted cold foam series
+Milk Cloud Foam Series,Pecan Praline Cloud-Nine,99,,Salted cold foam series
+Non-Coffee,Blueberry Milk,120,,
+Non-Coffee,Strawberry Milk,120,,
+Non-Coffee,Biscoff Milk,140,,Verify 140 vs 110 on printed crease
+Non-Coffee,Milosaurus,125,,With salted cold foam
+Non-Coffee,Milky Ube,120,,
+Non-Coffee,Pistachio Milk,120,,
+Non-Coffee,ChocoPistache Milk,130,,
+Frappe Series,Cookies and Cream Frappe,190,,Non-Coffee Frappe
+Frappe Series,Milo Madness Frappe,170,,Non-Coffee Frappe
+Frappe Series,Double Choco Chip Frappe,190,,Non-Coffee Frappe
+Frappe Series,Classic Nutella Frappe,210,,Non-Coffee Frappe
+Frappe Series,Lotus Biscoff Frappe,190,,Non-Coffee Frappe
+Frappe Series,Classic Strawberry Frappe,180,,Non-Coffee Frappe
+Frappe Series,Classic Blueberry Frappe,180,,Non-Coffee Frappe
+Frappe Series,Ubelicious Frappe,190,,Non-Coffee Frappe
+Frappe Series,Matchamazing Frappe,190,,Non-Coffee Frappe
+Frappe Series,Pistachio Frappe,190,,Non-Coffee Frappe
+Frappe Series,Coffee Classic Frappucino,170,,Coffee Frappe
+Frappe Series,Java Choco Chip Frappucino,190,,Coffee Frappe
+Frappe Series,Caramel Frappucino,180,,Coffee Frappe
+Frappe Series,Salted Caramel Frappucino,180,,Coffee Frappe
+Frappe Series,Mocha Frappucino,180,,Coffee Frappe
+Fizzy Fruit Sodas,Strawberry Fizz,50,,
+Fizzy Fruit Sodas,Blueberry Burst,50,,
+Fizzy Fruit Sodas,Green Apple Rush,50,,
+Fizzy Fruit Sodas,Blue Sparky Lemonade,50,,
+Milkshakes,Mango Milkshake,90,,
+Milkshakes,Banana Milkshake,90,,
+Milkshakes,Avocado Milkshake,90,,
+Milkshakes,Watermelon Milkshake,90,,
+Milkshakes,Vanilla Milkshake,90,,
+Milkshakes,Strawberry Milkshake,90,,
+Milkshakes,Blueberry Milkshake,90,,
+Halo-Halo,Halo-Halo Regular,120,,
+Halo-Halo,Halo-Halo Double Scooped,130,,
+Tambayan Wings,Wings Combo Meal,149,"1 Wing Flavor + Cucumber/Iced Lemon Tea","2-3 pcs chicken + rice + drink"
+Tambayan Wings,8 Pieces Wings Platter,360,"1-3 Flavors (Buffalo, Garlic Parm, Yangneom, Smoky BBQ, Salted Egg, Honey Sriracha)",
+Tambayan Wings,15 Pieces Wings Platter,600,"1-3 Flavors",
+Tambayan Wings,Extra Cup of Rice,15,,
+Tambayan Wings,Extra Glass of Drink,15,"Cucumber / Iced Lemon Tea",
+Silogs & Meals,Pork Tapsilog,120,,
+Silogs & Meals,Beef Tapsilog,120,,
+Silogs & Meals,Hotsilog,100,,
+Silogs & Meals,Longsilog,100,,
+Silogs & Meals,Cornsilog,100,,
+Silogs & Meals,Spamsilog,100,,
+Silogs & Meals,Sizzling Sisig,169,,
+Silogs & Meals,Sizzling Sisig w/ Egg,179,,
+Silogs & Meals,Bicol Express,169,,
+Pika Pika,Siomai,10,Per piece,
+Pika Pika,Squid Roll,10,Per piece,
+Pika Pika,Squid Ball,10,Per piece,
+Pika Pika,Fish Ball,10,Per piece,
+Pika Pika,Tempura,10,Per piece,
+Pika Pika,Kikiam,10,Per piece,
+Korean Bites,Cheese Tteokbokki,130,,
+Korean Bites,Cheese Ramen,130,,
+Korean Bites,Buldak Carbonara,140,,
+Korean Bites,Buldak Cream Carbonara,140,,
+Korean Bites,Buldak Sweet N Spicy,140,,
+Korean Bites,Buldak Cheese,140,,
+Snacks,French Fries,70,"BBQ / Sour Cream / Cheese",
+Snacks,Burger,35,,
+Snacks,Burger w/ Egg,45,,
+Snacks,Burger w/ Cheese N Egg,70,,
+Snacks,Burger Overload,80,,
+Beverages,Coke,50,,
+Beverages,Coke Zero,50,,
+Beverages,350 ml Water,20,,
+Beverages,Calli,65,,
+Beverages,Red Horse Canned,65,,
+Spirits (Per Shot),36 Spirits Listed,15-165,Per shot,All 36 spirits included in app/menu-data.js

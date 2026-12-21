@@ -1,0 +1,8 @@
+# Ignore raw camera photos (keeps repo lightweight & keeps iPad serial number photo private)
+intake/**/*.jpg
+intake/**/*.jpeg
+intake/**/*.png
+
+# OS / Editor files
+.DS_Store
+Thumbs.db

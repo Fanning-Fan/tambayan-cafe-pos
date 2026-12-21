@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Tambayan Cafe POS</title>
+  <meta name="theme-color" content="#2C1A12" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Tambayan POS" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="pos-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">☕</div>
+        <div>
+          <div class="brand-title">TAMBAYAN CAFE</div>
+          <div class="brand-sub" id="clockDisplay">Tablet POS</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs">
+        <button class="nav-tab active" data-tab="register">🧾 Register</button>
+        <button class="nav-tab" data-tab="orders">
+          🔔 Orders <span class="badge-count" id="activeOrderBadge">0</span>
+        </button>
+        <button class="nav-tab" data-tab="sales">📊 Sales</button>
+        <button class="nav-tab" data-tab="menu-qr">📱 Menu &amp; QR</button>
+      </nav>
+
+      <div class="status-pill" title="All orders save directly onto this tablet first, so slow or disconnected Wi-Fi never loses sales.">
+        <span class="status-dot" id="netDot"></span>
+        <span id="netText">Offline-Ready</span>
+      </div>
+    </header>
+
+    <!-- TAB 1: REGISTER -->
+    <section class="view-panel active" id="tab-register">
+      <div class="register-main">
+        <div class="search-filter-row">
+          <div class="search-box">
+            <input type="text" id="searchInput" placeholder="Search menu (e.g. Spanish Latte, Wings, Sisig, Matcha...)" autocomplete="off" />
+            <button class="search-clear" id="clearSearchBtn" style="display:none;" aria-label="Clear search">&times;</button>
+          </div>
+        </div>
+
+        <div class="cat-strip" id="categoryStrip"></div>
+        <div class="items-grid" id="itemsGrid"></div>
+      </div>
+
+      <aside class="ticket-sidebar">
+        <div class="ticket-header">
+          <div class="customer-row">
+            <input type="text" id="customerNameInput" class="customer-input" placeholder="Customer Name (e.g. Juan)" autocomplete="off" />
+          </div>
+          <div class="order-type-toggle">
+            <button class="type-btn active" data-ordertype="Dine-In">🍽️ Dine-In</button>
+            <button class="type-btn" data-ordertype="Takeout">🛍️ Takeout</button>
+          </div>
+        </div>
+
+        <div class="cart-list" id="cartList">
+          <div class="cart-empty">Tap any item on the left to build an order.</div>
+        </div>
+
+        <div class="ticket-footer">
+          <div class="discount-row">
+            <span>Discount:</span>
+            <select id="discountSelect">
+              <option value="none">None</option>
+              <option value="sc_pwd">Senior / PWD (20%)</option>
+              <option value="promo10">Promo (10%)</option>
+              <option value="custom">Custom ₱ Amount</option>
+            </select>
+          </div>
+          <div id="customDiscountRow" style="display:none;">
+            <input type="number" id="customDiscountInput" class="customer-input" placeholder="Discount amount in ₱" min="0" step="1" style="padding:7px 10px;font-size:13px;" />
+          </div>
+
+          <div class="totals-block">
+            <div class="total-line">
+              <span>Subtotal (<span id="cartCountLabel">0</span> items)</span>
+              <span id="subtotalLabel">₱0.00</span>
+            </div>
+            <div class="total-line" id="discountLine" style="display:none;color:var(--green);">
+              <span>Discount</span>
+              <span id="discountAmountLabel">-₱0.00</span>
+            </div>
+            <div class="total-line grand">
+              <span>Total</span>
+              <span id="grandTotalLabel">₱0.00</span>
+            </div>
+          </div>
+
+          <div class="footer-actions">
+            <button class="btn-secondary" id="clearCartBtn">Clear</button>
+            <button class="btn-primary" id="chargeBtn" disabled>Charge ₱0</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- TAB 2: ACTIVE ORDERS -->
+    <section class="view-panel" id="tab-orders">
+      <div class="page-scroll">
+        <div class="section-header">
+          <div>
+            <h2>Active Customer Orders</h2>
+            <div style="font-size:13px;color:var(--text-muted);">Tracked by customer name. Tap Ready when drinks/food are up, then Complete when picked up.</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-secondary" id="toggleCompletedOrdersBtn">Show Completed Today</button>
+          </div>
+        </div>
+        <div class="orders-grid" id="ordersGrid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SALES & HISTORY -->
+    <section class="view-panel" id="tab-sales">
+      <div class="page-scroll">
+        <div class="section-header">
+          <div>
+            <h2>Sales Summary &amp; History</h2>
+            <div style="font-size:13px;color:var(--text-muted);">Stored safely on this tablet even without internet. Export to CSV anytime.</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input type="date" id="salesDateFilter" class="customer-input" style="width:auto;padding:8px 12px;" />
+            <button class="btn-secondary" id="exportCsvBtn">⬇️ Export CSV</button>
+          </div>
+        </div>
+
+        <div class="stats-grid" id="salesStatsGrid"></div>
+
+        <h3 style="margin:16px 0 10px;font-size:16px;">Top Items Sold (Selected Date)</h3>
+        <div class="table-card" style="margin-bottom:20px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Qty Sold</th>
+                <th>Gross Sales</th>
+              </tr>
+            </thead>
+            <tbody id="topItemsBody"></tbody>
+          </table>
+        </div>
+
+        <h3 style="margin:16px 0 10px;font-size:16px;">Transactions</h3>
+        <div class="table-card">
+          <table>
+            <thead>
+              <tr>
+                <th>Time / #</th>
+                <th>Customer</th>
+                <th>Items</th>
+                <th>Payment</th>
+                <th>Total</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="transactionsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: MENU & QR CODE -->
+    <section class="view-panel" id="tab-menu-qr">
+      <div class="page-scroll">
+        <div class="qr-banner">
+          <div class="qr-preview-box">
+            <div style="font-weight:800;font-size:13px;letter-spacing:1px;color:var(--espresso);margin-bottom:6px;">TAMBAYAN CAFE MENU</div>
+            <div id="qrCodeContainer"></div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Scan with phone camera</div>
+          </div>
+          <div class="qr-info">
+            <h2 style="margin:0 0 6px;">Customer QR Menu Generator</h2>
+            <div style="font-size:13.5px;color:var(--text-muted);line-height:1.45;">
+              Once you upload the <code>app</code> folder to a free host (like Netlify Drop or Cloudflare Pages — ₱0/month), paste your public <code>menu.html</code> link below to generate and print your counter/table QR standee.
+            </div>
+            <input type="text" id="qrUrlInput" class="url-input" placeholder="https://tambayan-cafe.netlify.app/menu.html" />
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn-primary" id="printQrCardBtn" style="flex:0 0 auto;">🖨️ Print QR Standee</button>
+              <a href="menu.html" target="_blank" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">👀 Preview Customer Menu</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-header">
+          <div>
+            <h2>Menu Manager (<span id="menuTotalCount">0</span> items)</h2>
+            <div style="font-size:13px;color:var(--text-muted);">Toggle Sold Out or adjust prices directly on the tablet.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn-primary" id="addNewItemBtn" style="flex:0 0 auto;padding:10px 16px;">+ Add Item</button>
+            <button class="btn-secondary" id="resetMenuBtn">Reset Default Menu</button>
+          </div>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <input type="text" id="menuMgrSearch" class="customer-input" placeholder="Filter items to edit or mark Sold Out..." style="width:100%;max-width:420px;" />
+        </div>
+
+        <div class="table-card">
+          <table>
+            <thead>
+              <tr>
+                <th>Item Name</th>
+                <th>Category</th>
+                <th>Price (₱)</th>
+                <th>Status</th>
+                <th>Edit</th>
+              </tr>
+            </thead>
+            <tbody id="menuManagerBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- MODIFIER MODAL -->
+  <div class="modal-backdrop" id="modifierModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="modModalTitle">Customize Item</h3>
+        <button class="modal-close" id="closeModModal">&times;</button>
+      </div>
+      <div class="modal-body" id="modModalBody"></div>
+      <div class="modal-foot">
+        <button class="btn-secondary" id="cancelModBtn">Cancel</button>
+        <button class="btn-primary" id="confirmModBtn">Add to Order</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CHECKOUT MODAL -->
+  <div class="modal-backdrop" id="checkoutModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>Checkout Order</h3>
+        <button class="modal-close" id="closeCheckoutModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div>
+          <label class="mod-group-title" style="display:block;">Customer Name (Order Identifier)</label>
+          <input type="text" id="checkoutCustomerInput" class="customer-input" style="width:100%;" placeholder="e.g. Maria / Table 2" />
+        </div>
+
+        <div style="background:var(--cream);padding:12px 14px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-weight:700;">Amount Due</span>
+          <span id="checkoutTotalDue" style="font-size:24px;font-weight:900;color:var(--espresso);">₱0.00</span>
+        </div>
+
+        <div>
+          <div class="mod-group-title">Payment Method</div>
+          <div class="pay-methods" id="payMethodsGrid">
+            <button class="pay-btn selected" data-pay="Cash">💵 Cash</button>
+            <button class="pay-btn" data-pay="GCash">📱 GCash</button>
+            <button class="pay-btn" data-pay="Maya">💳 Maya</button>
+            <button class="pay-btn" data-pay="Bank / Card">🏦 Bank / Card</button>
+          </div>
+        </div>
+
+        <div id="cashSection">
+          <div class="mod-group-title">Cash Tendered (₱)</div>
+          <div class="quick-cash-grid" id="quickCashGrid" style="margin-bottom:8px;"></div>
+          <input type="number" id="cashTenderedInput" class="customer-input" style="width:100%;font-size:18px;" placeholder="Enter cash received" min="0" step="1" />
+          <div class="change-banner" id="changeBanner" style="margin-top:10px;">
+            <span>Change Due</span>
+            <span id="changeDueValue">₱0.00</span>
+          </div>
+        </div>
+
+        <div id="refSection" style="display:none;">
+          <div class="mod-group-title">Reference / Note (Optional)</div>
+          <input type="text" id="payRefInput" class="customer-input" style="width:100%;" placeholder="Last 4 digits of GCash/ref # (optional)" />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" id="cancelCheckoutBtn">Back</button>
+        <button class="btn-primary" id="completeSaleBtn">✅ Confirm &amp; Queue Order</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADD / EDIT MENU ITEM MODAL -->
+  <div class="modal-backdrop" id="editItemModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="editItemModalTitle">Edit Menu Item</h3>
+        <button class="modal-close" id="closeEditItemModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editItemId" />
+        <div>
+          <label class="mod-group-title" style="display:block;">Item Name</label>
+          <input type="text" id="editItemName" class="customer-input" style="width:100%;" placeholder="e.g. Spanish Latte" />
+        </div>
+        <div>
+          <label class="mod-group-title" style="display:block;">Category</label>
+          <select id="editItemCat" class="customer-input" style="width:100%;"></select>
+        </div>
+        <div>
+          <label class="mod-group-title" style="display:block;">Price (₱)</label>
+          <input type="number" id="editItemPrice" class="customer-input" style="width:100%;" min="0" step="1" />
+        </div>
+        <div>
+          <label class="mod-group-title" style="display:block;">Options / Modifiers</label>
+          <select id="editItemModPreset" class="customer-input" style="width:100%;">
+            <option value="">None (1-tap add)</option>
+            <option value="temp">Hot / Iced Choice</option>
+            <option value="friesFlavor">Fries Flavor (Cheese / BBQ / Sour Cream)</option>
+            <option value="wingCombo">Wings Combo (1 Flavor + Drink + Add-ons)</option>
+            <option value="wingPlatter">Wings Platter (1-3 Flavors + Add-ons)</option>
+          </select>
+        </div>
+        <div>
+          <label class="mod-group-title" style="display:block;">Short Description (Shown on QR Menu)</label>
+          <input type="text" id="editItemDesc" class="customer-input" style="width:100%;" placeholder="Optional description" />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" id="deleteItemBtn" style="color:var(--red);border-color:var(--red);display:none;">Delete</button>
+        <button class="btn-primary" id="saveItemBtn">Save Item</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Printable Container for QR Standee or Order Slip -->
+  <div id="printableArea" style="display:none;"></div>
+
+  <script src="menu-data.js"></script>
+  <script src="qrcode-gen.js"></script>
+  <script src="pos.js"></script>
+</body>
+</html>

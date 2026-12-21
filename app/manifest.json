@@ -1,0 +1,18 @@
+{
+  "name": "Tambayan Cafe POS",
+  "short_name": "Tambayan POS",
+  "description": "Offline-first Tablet POS and QR Menu for Tambayan Cafe",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#2C1A12",
+  "theme_color": "#2C1A12",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

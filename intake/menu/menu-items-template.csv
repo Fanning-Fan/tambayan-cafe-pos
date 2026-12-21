@@ -1,0 +1,5 @@
+category,item_name,price_php,variants_or_sizes,addons_or_notes,available,description
+Coffee,Americano,90,"Hot | Iced (+10)","Extra Shot (+30)",yes,"Classic espresso with water"
+Coffee,Spanish Latte,120,"Hot (12oz) | Iced (16oz)","Oat Milk (+30) | Extra Shot (+30)",yes,"Espresso with sweetened condensed milk"
+Non-Coffee,Matcha Latte,130,"Hot | Iced","Sub Oat Milk (+30)",yes,"Ceremonial-style Uji matcha with milk"
+Pastries,Chocolate Chip Cookie,65,"Single",,"yes","Freshly baked soft cookie"
