@@ -121,13 +121,8 @@
     Cloud.listenStoreConfig((cfg) => {
       if (cfg) {
         storeConfig = Object.assign({}, storeConfig, cfg);
-        // Auto-select Cash when no GCash details are configured yet, otherwise GCash
-        const hasEwallet = Boolean(storeConfig.ewalletNumber || storeConfig.ewalletQrDataUrl);
-        selectCustomerPayMethod(hasEwallet ? "GCash" : "Cash");
       } else {
-        // Before staff unlock POS for the first time, allow ordering right away (Cash default)
         storeConfig.qrOrderingOpen = true;
-        selectCustomerPayMethod("Cash");
       }
       updateOrderingModeUI();
     });
@@ -173,44 +168,6 @@
     document.getElementById("closeViewOnlyBtn").style.display = live ? "none" : "block";
 
     document.getElementById("standeePinWrap").style.display = live && storeConfig.requirePin ? "block" : "none";
-
-    // Update E-Wallet details
-    const ewLabel = storeConfig.ewalletLabel || "GCash / QR Ph";
-    document.getElementById("payGcashBtn").textContent = "📱 " + ewLabel;
-
-    let accHtml = "";
-    if (storeConfig.ewalletAccountName) {
-      accHtml += `<div>Account: <strong>${escapeHtml(storeConfig.ewalletAccountName)}</strong></div>`;
-    }
-    if (storeConfig.ewalletNumber) {
-      accHtml += `<div style="margin-top:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span>Number: <strong id="ewalletNumText">${escapeHtml(storeConfig.ewalletNumber)}</strong></span>
-        <button type="button" class="btn-outline" id="copyGcashNumBtn" style="padding:4px 9px;font-size:12px;">📋 Copy Number</button>
-      </div>`;
-    }
-    if (!storeConfig.ewalletNumber && !storeConfig.ewalletQrDataUrl) {
-      accHtml += `<div style="color:var(--muted);">Ask staff for our ${escapeHtml(ewLabel)} QR at the counter or choose Cash at Counter.</div>`;
-    }
-    document.getElementById("gcashAccountDetails").innerHTML = accHtml;
-
-    const copyBtn = document.getElementById("copyGcashNumBtn");
-    if (copyBtn) {
-      copyBtn.addEventListener("click", () => {
-        navigator.clipboard.writeText(storeConfig.ewalletNumber).then(() => {
-          copyBtn.textContent = "✓ Copied!";
-          setTimeout(() => { copyBtn.textContent = "📋 Copy Number"; }, 1800);
-        }).catch(() => {});
-      });
-    }
-
-    const qrWrap = document.getElementById("gcashQrImgWrap");
-    if (storeConfig.ewalletQrDataUrl) {
-      qrWrap.style.display = "block";
-      document.getElementById("gcashQrImg").src = storeConfig.ewalletQrDataUrl;
-      document.getElementById("downloadGcashQrLink").href = storeConfig.ewalletQrDataUrl;
-    } else {
-      qrWrap.style.display = "none";
-    }
 
     updateCartBar();
   }
@@ -445,7 +402,6 @@
     if (countEl) countEl.textContent = count;
     document.getElementById("wishTotal").textContent = formatPHP(total);
     document.getElementById("sheetGrandTotal").textContent = formatPHP(total);
-    document.getElementById("gcashExactAmt").textContent = formatPHP(total);
     document.getElementById("submitQrOrderBtn").textContent = `🚀 Submit Order — ${formatPHP(total)}`;
 
     const hasAlcohol = cart.some((c) => isAlcoholItem(c));
@@ -501,7 +457,7 @@
     });
   }
 
-  // Dine-In / Takeout & Payment Method Toggles
+  // Dine-In / Takeout Toggle
   document.querySelectorAll("button[data-ctype]").forEach((btn) => {
     btn.addEventListener("click", () => {
       custOrderType = btn.dataset.ctype;
@@ -511,20 +467,7 @@
     });
   });
 
-  function selectCustomerPayMethod(method) {
-    custPayMethod = method;
-    document.querySelectorAll("button[data-cpay]").forEach((b) => {
-      b.classList.toggle("selected", b.dataset.cpay === custPayMethod);
-    });
-    document.getElementById("gcashPayBox").style.display = custPayMethod === "GCash" ? "block" : "none";
-    document.getElementById("cashPayBox").style.display = custPayMethod === "Cash" ? "block" : "none";
-  }
-
-  document.querySelectorAll("button[data-cpay]").forEach((btn) => {
-    btn.addEventListener("click", () => selectCustomerPayMethod(btn.dataset.cpay));
-  });
-
-  // Submit QR Self-Order
+  // Submit QR Self-Order (All QR orders are paid in person at the counter — Cash, GCash, Maya, or Card)
   document.getElementById("submitQrOrderBtn").addEventListener("click", async () => {
     if (!isLiveOrderingEnabled() || cart.length === 0) return;
 
@@ -539,13 +482,6 @@
     if (storeConfig.requirePin && !standeePin) {
       alert("Please enter the Cafe Standee Order Code shown on the QR standee.");
       document.getElementById("custPinInput").focus();
-      return;
-    }
-
-    const paymentRef = custPayMethod === "GCash" ? document.getElementById("gcashRefInput").value.trim() : "";
-    if (custPayMethod === "GCash" && paymentRef.length < 4) {
-      alert("Please enter at least the last 4 digits of your GCash / QR Ph Reference Number (or choose Cash at Counter).");
-      document.getElementById("gcashRefInput").focus();
       return;
     }
 
@@ -570,8 +506,8 @@
         subtotal: total,
         discount: 0,
         total,
-        paymentMethod: custPayMethod === "GCash" ? (storeConfig.ewalletLabel || "GCash") : "Cash",
-        paymentRef,
+        paymentMethod: "Pay at Counter",
+        paymentRef: "",
         standeePin
       };
 
@@ -581,7 +517,6 @@
 
       cart = [];
       saveCart();
-      document.getElementById("gcashRefInput").value = "";
       updateCartBar();
       document.getElementById("wishSheet").classList.remove("open");
 
@@ -643,10 +578,8 @@
     const numStr = trackedOrderData.orderNumber ? `#${trackedOrderData.orderNumber} • ` : "";
 
     if (st === "pending_verification") {
-      titleEl.textContent = `⏳ ${trackedOrderData.customerName} — Waiting for Verification`;
-      subEl.textContent = trackedOrderData.paymentMethod === "Cash"
-        ? `Please pay ${formatPHP(trackedOrderData.total)} at the counter to start prep`
-        : `Checking ${trackedOrderData.paymentMethod} Ref #${trackedOrderData.paymentRef}...`;
+      titleEl.textContent = `⏳ ${trackedOrderData.customerName} — Please Pay at Counter`;
+      subEl.textContent = `Pay ${formatPHP(trackedOrderData.total)} (Cash or GCash) at the counter to start prep`;
     } else if (st === "preparing") {
       titleEl.textContent = `☕ ${numStr}Preparing Your Order!`;
       subEl.textContent = "Payment confirmed • Tap to view details";
@@ -674,10 +607,8 @@
     let headline = "";
     let message = "";
     if (st === "pending_verification") {
-      headline = "⏳ Waiting for Cashier Verification";
-      message = o.paymentMethod === "Cash"
-        ? `Please pay <strong>${formatPHP(o.total)}</strong> under <strong>${escapeHtml(o.customerName)}</strong> at the counter so we can start preparing your order!`
-        : `We received your order! Verifying your <strong>${escapeHtml(o.paymentMethod)}</strong> payment (Ref: <strong>${escapeHtml(o.paymentRef)}</strong>)...`;
+      headline = "⏳ Please Pay at the Counter";
+      message = `We received your order! Please pay <strong>${formatPHP(o.total)}</strong> under <strong>${escapeHtml(o.customerName)}</strong> at the counter (Cash, GCash, or E-Wallet) so we can start preparing your order!`;
     } else if (st === "preparing") {
       headline = "☕ Preparing Your Order";
       message = "Payment verified! Our baristas and kitchen are preparing your food & drinks now.";

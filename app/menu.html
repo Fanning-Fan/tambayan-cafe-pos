@@ -588,38 +588,10 @@
             <input type="text" id="custPinInput" class="field-input" placeholder="Shown on our table/counter QR standee" />
           </div>
 
-          <div>
-            <label class="field-label">How would you like to pay?</label>
-            <div class="seg-row">
-              <button type="button" class="seg-btn selected" data-cpay="GCash" id="payGcashBtn">📱 GCash / QR Ph</button>
-              <button type="button" class="seg-btn" data-cpay="Cash">💵 Cash at Counter</button>
-            </div>
-
-            <!-- GCash / QR Ph Instructions -->
-            <div class="gcash-box" id="gcashPayBox">
-              <div style="font-weight:800;font-size:14px;color:#1e3a8a;margin-bottom:6px;">
-                Send Exact Total: <span id="gcashExactAmt">₱0</span>
-              </div>
-              <div id="gcashAccountDetails" style="font-size:13px;color:var(--text);margin-bottom:10px;line-height:1.45;"></div>
-
-              <div id="gcashQrImgWrap" style="display:none;text-align:center;margin:10px 0;">
-                <img id="gcashQrImg" alt="Cafe GCash QR" style="max-width:210px;width:100%;border-radius:12px;border:1.5px solid #bfdbfe;background:#fff;padding:6px;" />
-                <div style="margin-top:8px;">
-                  <a id="downloadGcashQrLink" download="tambayan-cafe-qr.jpg" class="btn-outline">⬇️ Save QR Image (Upload in GCash)</a>
-                </div>
-              </div>
-
-              <div style="margin-top:10px;">
-                <label class="field-label" style="color:#1e3a8a;">Last 4–6 Digits of Reference # *</label>
-                <input type="text" id="gcashRefInput" class="field-input" placeholder="e.g. 482910" maxlength="20" />
-              </div>
-            </div>
-
-            <!-- Cash at Counter Instructions -->
-            <div class="gcash-box" id="cashPayBox" style="display:none;background:var(--amber-bg);border-color:#fde68a;">
-              <div style="font-size:13px;color:#854d0e;line-height:1.45;">
-                <strong>💵 Pay Cash at Counter:</strong> Submit your order now so it pops up on our counter screen—then walk up and pay cash to our cashier so we can start preparing it right away!
-              </div>
+          <div class="gcash-box" style="background:var(--amber-bg);border-color:#fde68a;margin-top:2px;">
+            <div style="font-size:13.5px;color:#854d0e;line-height:1.45;">
+              <strong>💳 Pay at the Counter (Cash, GCash, Maya, or Card):</strong><br />
+              Submit your order now so it's queued on our counter screen—then proceed to the counter to pay via Cash or GCash so our team can start preparing it right away!
             </div>
           </div>
         </div>

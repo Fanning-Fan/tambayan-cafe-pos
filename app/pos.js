@@ -725,21 +725,17 @@
   });
 
   // Checkout Modal
-  document.getElementById("chargeBtn").addEventListener("click", () => {
+  function openCheckoutModal() {
     if (cart.length === 0) return;
     const { grandTotal } = calculateTotals();
     document.getElementById("checkoutModalHeading").textContent = editingQrOrder
-      ? "Verify & Complete QR Order"
+      ? "Collect Counter Payment (QR Order)"
       : "Checkout Order";
     document.getElementById("checkoutCustomerInput").value = document.getElementById("customerNameInput").value.trim();
     document.getElementById("checkoutTotalDue").textContent = formatPHP(grandTotal);
+    document.getElementById("payRefInput").value = "";
 
-    const initMethod = editingQrOrder && editingQrOrder.paymentMethod && editingQrOrder.paymentMethod !== "Cash"
-      ? "GCash"
-      : "Cash";
-    document.getElementById("payRefInput").value = editingQrOrder ? editingQrOrder.paymentRef || "" : "";
-
-    selectPayMethod(initMethod);
+    selectPayMethod("Cash");
     buildQuickCashButtons(grandTotal);
     document.getElementById("cashTenderedInput").value = Math.ceil(grandTotal);
     updateChangeBanner();
@@ -748,7 +744,9 @@
       const custField = document.getElementById("checkoutCustomerInput");
       if (!custField.value) custField.focus();
     }, 80);
-  });
+  }
+
+  document.getElementById("chargeBtn").addEventListener("click", openCheckoutModal);
 
   function selectPayMethod(method) {
     selectedPayMethod = method;
@@ -879,6 +877,9 @@
     document.getElementById("customDiscountRow").style.display = "none";
     document.getElementById("checkoutModal").classList.remove("open");
     renderCart();
+    if (document.getElementById("tab-orders").classList.contains("active")) {
+      renderOrders();
+    }
   });
 
   // Active Orders & Incoming QR Inbox
@@ -892,8 +893,8 @@
       banner.style.display = "flex";
       document.getElementById("incomingBannerTitle").textContent =
         incoming.length === 1
-          ? `1 Incoming QR Order (${incoming[0].customerName}) Waiting for Verification!`
-          : `${incoming.length} Incoming QR Orders Waiting for Verification!`;
+          ? `1 Incoming QR Order (${incoming[0].customerName}) — Waiting for Counter Payment!`
+          : `${incoming.length} Incoming QR Orders — Waiting for Counter Payment!`;
     } else {
       banner.style.display = "none";
     }
@@ -917,11 +918,7 @@
       incGrid.innerHTML = incoming.map((o) => {
         const time = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const minsAgo = Math.max(0, Math.floor((Date.now() - new Date(o.createdAt).getTime()) / 60000));
-        const spotText = o.spotNote ? ` • Spot: ${o.spotNote}` : "";
-        const isCash = o.paymentMethod === "Cash";
-        const payLabel = isCash
-          ? `💵 Pay Cash at Counter — Collect ${formatPHP(o.total)}`
-          : `📱 ${escapeHtml(o.paymentMethod || "GCash")} • Ref #: ${escapeHtml(o.paymentRef || "None")} (${formatPHP(o.total)})`;
+        const payLabel = `💳 Pay at Counter — Collect ${formatPHP(o.total)} (Cash / GCash / Maya)`;
 
         const itemsHtml = (o.items || []).map((it) => {
           const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
@@ -933,32 +930,45 @@
             <div class="order-head">
               <div>
                 <div class="order-customer">📲 ${escapeHtml(o.customerName)}</div>
-                <div class="order-sub">${escapeHtml(o.orderType)}${escapeHtml(spotText)} • ${time} (${minsAgo}m ago)</div>
+                <div class="order-sub">${escapeHtml(o.orderType)} • ${time} (${minsAgo}m ago)</div>
               </div>
-              <span class="pill preparing">VERIFY</span>
+              <span class="pill preparing">UNPAID</span>
             </div>
-            <div class="qr-pay-box ${isCash ? "cash-unpaid" : ""}">${payLabel}</div>
+            <div class="qr-pay-box cash-unpaid">${payLabel}</div>
             <div class="order-items-list">${itemsHtml}</div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;">
-              <button class="btn-status btn-ready" data-qrverify="${o.id}" title="Approve payment & send straight to Preparing">✅ Verify &amp; Prep</button>
-              <button class="btn-status btn-complete" data-qredit="${o.id}" title="Open in Register for Cash Change, Senior Discount, or item edits">💵 Cash / Edit</button>
+              <button class="btn-status btn-ready" data-qrpay="${o.id}" title="Collect Cash, GCash, Maya, or Card at counter & start prep">💳 Take Payment</button>
+              <button class="btn-status btn-complete" data-qredit="${o.id}" title="Open in Register to edit items or apply Senior/PWD discount">✏️ Edit / Discount</button>
               <button class="btn-secondary" style="min-height:42px;padding:8px 11px;color:var(--red);border-color:var(--red);" data-qrdecline="${o.id}">✕</button>
             </div>
           </div>
         `;
       }).join("");
 
-      incGrid.querySelectorAll("button[data-qrverify]").forEach((btn) => {
+      function loadQrOrderIntoCart(ord) {
+        editingQrOrder = ord;
+        cart = (ord.items || []).map((it) => ({
+          sig: `${it.itemId || it.name}::${(it.mods || []).join("|")}::${it.note || ""}`,
+          itemId: it.itemId || "",
+          name: it.name,
+          unitPrice: Number(it.unitPrice) || 0,
+          mods: it.mods || [],
+          note: it.note || "",
+          qty: Number(it.qty) || 1
+        }));
+        document.getElementById("customerNameInput").value = ord.customerName || "";
+        setOrderTypeUI(ord.orderType === "Takeout" ? "Takeout" : "Dine-In");
+        document.getElementById("discountSelect").value = "none";
+        document.getElementById("customDiscountRow").style.display = "none";
+        renderCart();
+      }
+
+      incGrid.querySelectorAll("button[data-qrpay]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const ord = orders.find((x) => x.id === btn.dataset.qrverify);
+          const ord = orders.find((x) => x.id === btn.dataset.qrpay);
           if (!ord) return;
-          ord.orderNumber = ord.orderNumber || nextOrderNumber();
-          ord.status = "preparing";
-          ord.verifiedAt = new Date().toISOString();
-          ord.dateStr = ord.dateStr || localDateStr(new Date());
-          saveOrders();
-          if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
-          renderOrders();
+          loadQrOrderIntoCart(ord);
+          openCheckoutModal();
         });
       });
 
@@ -966,21 +976,7 @@
         btn.addEventListener("click", () => {
           const ord = orders.find((x) => x.id === btn.dataset.qredit);
           if (!ord) return;
-          editingQrOrder = ord;
-          cart = (ord.items || []).map((it) => ({
-            sig: `${it.itemId || it.name}::${(it.mods || []).join("|")}::${it.note || ""}`,
-            itemId: it.itemId || "",
-            name: it.name,
-            unitPrice: Number(it.unitPrice) || 0,
-            mods: it.mods || [],
-            note: it.note || "",
-            qty: Number(it.qty) || 1
-          }));
-          document.getElementById("customerNameInput").value = ord.customerName || "";
-          setOrderTypeUI(ord.orderType === "Takeout" ? "Takeout" : "Dine-In");
-          document.getElementById("discountSelect").value = "none";
-          document.getElementById("customDiscountRow").style.display = "none";
-          renderCart();
+          loadQrOrderIntoCart(ord);
           switchToTab("register");
         });
       });
@@ -1176,55 +1172,13 @@
     URL.revokeObjectURL(url);
   });
 
-  // Phase 2: GCash / QR Ph & Standee PIN Settings Form
-  let pendingQrDataUrl = storeConfig.ewalletQrDataUrl || "";
-
+  // Phase 2: Standee PIN Settings Form
   function populateQrSettingsForm() {
-    document.getElementById("ewalletLabelInput").value = storeConfig.ewalletLabel || "GCash / QR Ph";
-    document.getElementById("ewalletNameInput").value = storeConfig.ewalletAccountName || "Tambayan Cafe";
-    document.getElementById("ewalletNumberInput").value = storeConfig.ewalletNumber || "";
     document.getElementById("requirePinCheckbox").checked = Boolean(storeConfig.requirePin);
-    pendingQrDataUrl = storeConfig.ewalletQrDataUrl || "";
-    renderEwalletQrPreview();
   }
-
-  function renderEwalletQrPreview() {
-    const wrap = document.getElementById("ewalletQrPreviewWrap");
-    const img = document.getElementById("ewalletQrPreviewImg");
-    const clr = document.getElementById("clearEwalletQrBtn");
-    if (pendingQrDataUrl) {
-      img.src = pendingQrDataUrl;
-      wrap.style.display = "block";
-      clr.style.display = "inline-block";
-    } else {
-      wrap.style.display = "none";
-      clr.style.display = "none";
-    }
-  }
-
-  document.getElementById("ewalletQrFileInput").addEventListener("change", async (e) => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    try {
-      pendingQrDataUrl = await Cloud.compressImageFile(file, 560, 0.78);
-      renderEwalletQrPreview();
-    } catch (err) {
-      alert("Could not process image: " + err.message);
-    }
-  });
-
-  document.getElementById("clearEwalletQrBtn").addEventListener("click", () => {
-    pendingQrDataUrl = "";
-    document.getElementById("ewalletQrFileInput").value = "";
-    renderEwalletQrPreview();
-  });
 
   document.getElementById("saveQrSettingsBtn").addEventListener("click", async () => {
     const patch = {
-      ewalletLabel: document.getElementById("ewalletLabelInput").value.trim() || "GCash / QR Ph",
-      ewalletAccountName: document.getElementById("ewalletNameInput").value.trim() || "Tambayan Cafe",
-      ewalletNumber: document.getElementById("ewalletNumberInput").value.trim(),
-      ewalletQrDataUrl: pendingQrDataUrl,
       requirePin: document.getElementById("requirePinCheckbox").checked
     };
     const pinCode = document.getElementById("standeePinInput").value.trim();
