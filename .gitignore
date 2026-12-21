@@ -3,6 +3,10 @@ intake/**/*.jpg
 intake/**/*.jpeg
 intake/**/*.png
 
+# Netlify local link state (must not be committed)
+.netlify
+.netlify/
+
 # OS / Editor files
 .DS_Store
 Thumbs.db
