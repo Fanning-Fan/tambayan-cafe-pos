@@ -21,6 +21,10 @@
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js").then((reg) => {
         reg.update().catch(() => {});
+        setInterval(() => reg.update().catch(() => {}), 45000);
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") reg.update().catch(() => {});
+        });
       }).catch(() => {});
     });
   }
@@ -725,7 +729,7 @@
   });
 
   // Checkout Modal
-  function openCheckoutModal() {
+  function openCheckoutModal(preferredMethod) {
     if (cart.length === 0) return;
     const { grandTotal } = calculateTotals();
     document.getElementById("checkoutModalHeading").textContent = editingQrOrder
@@ -735,7 +739,7 @@
     document.getElementById("checkoutTotalDue").textContent = formatPHP(grandTotal);
     document.getElementById("payRefInput").value = "";
 
-    selectPayMethod("Cash");
+    selectPayMethod(preferredMethod || "Cash");
     buildQuickCashButtons(grandTotal);
     document.getElementById("cashTenderedInput").value = Math.ceil(grandTotal);
     updateChangeBanner();
@@ -746,7 +750,7 @@
     }, 80);
   }
 
-  document.getElementById("chargeBtn").addEventListener("click", openCheckoutModal);
+  document.getElementById("chargeBtn").addEventListener("click", () => openCheckoutModal("Cash"));
 
   function selectPayMethod(method) {
     selectedPayMethod = method;
@@ -802,9 +806,19 @@
     }
   }
 
+  function dismissCheckoutModal() {
+    document.getElementById("checkoutModal").classList.remove("open");
+    if (editingQrOrder && document.getElementById("tab-orders").classList.contains("active")) {
+      editingQrOrder = null;
+      cart = [];
+      document.getElementById("customerNameInput").value = "";
+      renderCart();
+    }
+  }
+
   document.getElementById("cashTenderedInput").addEventListener("input", updateChangeBanner);
-  document.getElementById("closeCheckoutModal").addEventListener("click", () => document.getElementById("checkoutModal").classList.remove("open"));
-  document.getElementById("cancelCheckoutBtn").addEventListener("click", () => document.getElementById("checkoutModal").classList.remove("open"));
+  document.getElementById("closeCheckoutModal").addEventListener("click", dismissCheckoutModal);
+  document.getElementById("cancelCheckoutBtn").addEventListener("click", dismissCheckoutModal);
 
   document.getElementById("completeSaleBtn").addEventListener("click", () => {
     if (cart.length === 0) return;
@@ -918,7 +932,7 @@
       incGrid.innerHTML = incoming.map((o) => {
         const time = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
         const minsAgo = Math.max(0, Math.floor((Date.now() - new Date(o.createdAt).getTime()) / 60000));
-        const payLabel = `💳 Pay at Counter — Collect ${formatPHP(o.total)} (Cash / GCash / Maya)`;
+        const payLabel = `Total Payment Needed: ${formatPHP(o.total)}`;
 
         const itemsHtml = (o.items || []).map((it) => {
           const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
@@ -936,10 +950,15 @@
             </div>
             <div class="qr-pay-box cash-unpaid">${payLabel}</div>
             <div class="order-items-list">${itemsHtml}</div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;">
-              <button class="btn-status btn-ready" data-qrpay="${o.id}" title="Collect Cash, GCash, Maya, or Card at counter & start prep">💳 Take Payment</button>
-              <button class="btn-status btn-complete" data-qredit="${o.id}" title="Open in Register to edit items or apply Senior/PWD discount">✏️ Edit / Discount</button>
-              <button class="btn-secondary" style="min-height:42px;padding:8px 11px;color:var(--red);border-color:var(--red);" data-qrdecline="${o.id}">✕</button>
+            <div style="display:flex;flex-direction:column;gap:6px;margin-top:auto;">
+              <div style="display:flex;gap:6px;">
+                <button class="btn-status btn-ready" data-qrcash="${o.id}" title="Collect Cash payment (with change calculator) & start prep">✅ Payment Received</button>
+                <button class="btn-status btn-complete" style="background:var(--blue);" data-qrgcash="${o.id}" title="Record GCash payment & start prep">📱 GCash Payment</button>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn-secondary" style="flex:1;min-height:40px;padding:8px 12px;" data-qredit="${o.id}" title="Open in Register to edit items or apply Senior/PWD discount">✏️ Edit</button>
+                <button class="btn-secondary" style="min-height:40px;padding:8px 14px;color:var(--red);border-color:var(--red);" data-qrdecline="${o.id}" title="Decline / Cancel order">✕</button>
+              </div>
             </div>
           </div>
         `;
@@ -963,12 +982,21 @@
         renderCart();
       }
 
-      incGrid.querySelectorAll("button[data-qrpay]").forEach((btn) => {
+      incGrid.querySelectorAll("button[data-qrcash]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const ord = orders.find((x) => x.id === btn.dataset.qrpay);
+          const ord = orders.find((x) => x.id === btn.dataset.qrcash);
           if (!ord) return;
           loadQrOrderIntoCart(ord);
-          openCheckoutModal();
+          openCheckoutModal("Cash");
+        });
+      });
+
+      incGrid.querySelectorAll("button[data-qrgcash]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const ord = orders.find((x) => x.id === btn.dataset.qrgcash);
+          if (!ord) return;
+          loadQrOrderIntoCart(ord);
+          openCheckoutModal("GCash");
         });
       });
 

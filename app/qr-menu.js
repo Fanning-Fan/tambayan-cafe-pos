@@ -12,6 +12,10 @@
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js").then((reg) => {
         reg.update().catch(() => {});
+        setInterval(() => reg.update().catch(() => {}), 45000);
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") reg.update().catch(() => {});
+        });
       }).catch(() => {});
     });
   }
