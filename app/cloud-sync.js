@@ -1,0 +1,268 @@
+// Tambayan Cafe - Phase 2 Real-Time Cloud Sync, Audio Chime & Image Helper
+// Uses Firebase Compat SDK (Auth + Cloud Firestore) when configured, with seamless offline fallback.
+
+(function () {
+  const cfg = window.TAMBAYAN_FIREBASE_CONFIG || {};
+  const isConfigured = Boolean(cfg.apiKey && cfg.projectId && window.firebase);
+
+  let app = null;
+  let auth = null;
+  let db = null;
+
+  if (isConfigured) {
+    try {
+      app = window.firebase.apps.length ? window.firebase.app() : window.firebase.initializeApp(cfg);
+      auth = window.firebase.auth();
+      db = window.firebase.firestore();
+      // Enable offline persistence for slow/spotty cafe Wi-Fi
+      db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+    } catch (err) {
+      console.warn("Firebase init warning:", err);
+    }
+  }
+
+  // Pleasant two-tone cafe bell chime using Web Audio API (no external audio files needed)
+  let audioCtx = null;
+  function unlockAudio() {
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+  document.addEventListener("touchstart", unlockAudio, { once: true, passive: true });
+  document.addEventListener("click", unlockAudio, { once: true, passive: true });
+
+  function playChime(type) {
+    try {
+      unlockAudio();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const notes = type === "ready" ? [587.33, 880] : [659.25, 880, 1046.5];
+      notes.forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.13);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.13);
+        gain.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.13 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.13 + 0.45);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + idx * 0.13);
+        osc.stop(now + idx * 0.13 + 0.48);
+      });
+    } catch (e) {}
+  }
+
+  // Compress uploaded GCash / QR Ph image to a crisp <60KB dataURL so slow Wi-Fi loads it instantly
+  function compressImageFile(file, maxDim, quality) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Could not read image file."));
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Invalid image format."));
+        img.onload = () => {
+          const limit = maxDim || 560;
+          let w = img.width;
+          let h = img.height;
+          if (w > limit || h > limit) {
+            if (w > h) {
+              h = Math.round((h * limit) / w);
+              w = limit;
+            } else {
+              w = Math.round((w * limit) / h);
+              h = limit;
+            }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", quality || 0.78));
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // Generate unguessable order ID so public customers can read their own ticket without listing others
+  function generateSecureOrderId() {
+    const arr = new Uint8Array(8);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(arr);
+    } else {
+      for (let i = 0; i < 8; i++) arr[i] = Math.floor(Math.random() * 256);
+    }
+    const hex = Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `qr_${Date.now()}_${hex}`;
+  }
+
+  window.TambayanCloud = {
+    isConfigured: Boolean(db && auth),
+    auth,
+    db,
+    playChime,
+    compressImageFile,
+    generateSecureOrderId,
+
+    // Staff authentication via PIN (mapped to staff@tambayan.cafe)
+    onStaffAuthChanged(cb) {
+      if (!auth) {
+        cb(null);
+        return () => {};
+      }
+      return auth.onAuthStateChanged(cb);
+    },
+
+    async signInStaffWithPin(pin) {
+      if (!auth) throw new Error("Firebase is not configured yet.");
+      const email = window.TAMBAYAN_STAFF_EMAIL || "staff@tambayan.cafe";
+      return auth.signInWithEmailAndPassword(email, String(pin).trim());
+    },
+
+    async signOutStaff() {
+      if (auth) await auth.signOut();
+    },
+
+    // Ensure initial Firestore config documents exist once Staff logs in
+    async ensureInitialDocs(defaultMenu) {
+      if (!db) return;
+      const storeRef = db.collection("config").doc("store");
+      const menuRef = db.collection("config").doc("menu");
+      const pinRef = db.collection("config").doc("pin");
+
+      const [storeSnap, menuSnap, pinSnap] = await Promise.all([
+        storeRef.get(),
+        menuRef.get(),
+        pinRef.get()
+      ]);
+
+      const writes = [];
+      if (!storeSnap.exists) {
+        writes.push(
+          storeRef.set({
+            qrOrderingOpen: true,
+            requirePin: false,
+            ewalletLabel: "GCash / QR Ph",
+            ewalletAccountName: "Tambayan Cafe",
+            ewalletNumber: "",
+            ewalletQrDataUrl: "",
+            updatedAt: new Date().toISOString()
+          })
+        );
+      }
+      if (!menuSnap.exists && Array.isArray(defaultMenu)) {
+        writes.push(
+          menuRef.set({
+            items: defaultMenu,
+            updatedAt: new Date().toISOString()
+          })
+        );
+      }
+      if (!pinSnap.exists) {
+        writes.push(pinRef.set({ code: "25" }));
+      }
+      if (writes.length) await Promise.all(writes);
+    },
+
+    listenStoreConfig(cb) {
+      if (!db) return () => {};
+      return db.collection("config").doc("store").onSnapshot(
+        (snap) => cb(snap.exists ? snap.data() : null),
+        () => {}
+      );
+    },
+
+    async updateStoreConfig(patch) {
+      if (!db) return;
+      await db.collection("config").doc("store").set(
+        Object.assign({}, patch, { updatedAt: new Date().toISOString() }),
+        { merge: true }
+      );
+    },
+
+    async getStandeePin() {
+      if (!db) return "";
+      const snap = await db.collection("config").doc("pin").get();
+      return snap.exists ? snap.data().code || "" : "";
+    },
+
+    async setStandeePin(code) {
+      if (!db) return;
+      await db.collection("config").doc("pin").set({ code: String(code || "").trim() });
+    },
+
+    listenMenu(cb) {
+      if (!db) return () => {};
+      return db.collection("config").doc("menu").onSnapshot(
+        (snap) => {
+          if (snap.exists && Array.isArray(snap.data().items)) {
+            cb(snap.data().items);
+          }
+        },
+        () => {}
+      );
+    },
+
+    async pushMenu(items) {
+      if (!db) return;
+      await db.collection("config").doc("menu").set({
+        items,
+        updatedAt: new Date().toISOString()
+      });
+    },
+
+    // Staff: listen to recent orders (active + recent days)
+    listenStaffOrders(cb) {
+      if (!db) return () => {};
+      return db
+        .collection("orders")
+        .orderBy("createdAt", "desc")
+        .limit(250)
+        .onSnapshot(
+          (snap) => {
+            const list = [];
+            snap.forEach((doc) => list.push(Object.assign({ id: doc.id }, doc.data())));
+            cb(list);
+          },
+          (err) => console.warn("Orders listener error:", err)
+        );
+    },
+
+    async upsertOrder(order) {
+      if (!db || !order || !order.id) return;
+      const copy = Object.assign({}, order, { updatedAt: new Date().toISOString() });
+      await db.collection("orders").doc(order.id).set(copy, { merge: true });
+    },
+
+    // Customer: submit new pending_verification QR order & listen to that single order ID
+    async submitCustomerOrder(orderPayload) {
+      if (!db) throw new Error("Online ordering is currently unavailable.");
+      const id = orderPayload.id || generateSecureOrderId();
+      const docData = Object.assign({}, orderPayload, {
+        id,
+        source: "qr",
+        status: "pending_verification",
+        createdAt: new Date().toISOString()
+      });
+      await db.collection("orders").doc(id).set(docData);
+      return docData;
+    },
+
+    listenSingleOrder(orderId, cb) {
+      if (!db || !orderId) return () => {};
+      return db.collection("orders").doc(orderId).onSnapshot(
+        (snap) => cb(snap.exists ? Object.assign({ id: snap.id }, snap.data()) : null),
+        () => {}
+      );
+    }
+  };
+})();

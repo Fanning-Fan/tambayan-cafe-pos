@@ -1,9 +1,11 @@
-const CACHE_NAME = "tambayan-pos-v2";
+const CACHE_NAME = "tambayan-pos-v3";
 const ASSETS = [
   "./",
   "./index.html",
   "./menu.html",
   "./styles.css",
+  "./firebase-config.js",
+  "./cloud-sync.js",
   "./menu-data.js",
   "./qrcode-gen.js",
   "./pos.js",
@@ -26,9 +28,14 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// Fast network-first (2.5s timeout) with automatic offline cache fallback
+// Intercept only same-origin static files & Firebase SDK CDN scripts (never live Firestore/Auth API streams!)
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const url = new URL(event.request.url);
+  const isSameOrigin = url.origin === self.location.origin;
+  const isFirebaseSdk = url.hostname === "www.gstatic.com" && url.pathname.startsWith("/firebasejs/");
+  if (!isSameOrigin && !isFirebaseSdk) return;
+
   event.respondWith(
     new Promise((resolve) => {
       let settled = false;
@@ -46,7 +53,7 @@ self.addEventListener("fetch", (event) => {
       fetch(event.request)
         .then((networkRes) => {
           clearTimeout(timer);
-          if (networkRes && networkRes.status === 200 && networkRes.type === "basic") {
+          if (networkRes && networkRes.status === 200) {
             const copy = networkRes.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
           }

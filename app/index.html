@@ -15,6 +15,26 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- STAFF PIN LOCK OVERLAY (Active when Firebase is configured & device is not unlocked) -->
+  <div class="lock-overlay" id="staffLockOverlay" style="display:none;">
+    <div class="lock-card">
+      <div class="brand-logo" style="width:52px;height:52px;font-size:26px;margin:0 auto 10px;">☕</div>
+      <h2 style="margin:0 0 4px;color:var(--espresso);">Tambayan Cafe POS</h2>
+      <div style="font-size:13px;color:var(--text-muted);margin-bottom:16px;">
+        Staff Access Only — Enter your Staff PIN to unlock this tablet.
+      </div>
+      <form id="staffLoginForm" style="display:flex;flex-direction:column;gap:10px;">
+        <input type="password" id="staffPinInput" class="customer-input" placeholder="Staff PIN / Password" autocomplete="current-password" style="text-align:center;font-size:18px;letter-spacing:3px;" required />
+        <div id="staffLoginError" style="display:none;color:var(--red);font-size:12.5px;font-weight:700;"></div>
+        <button type="submit" class="btn-primary" id="staffUnlockBtn">🔓 Unlock POS</button>
+      </form>
+      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--text-muted);">
+        Customer looking for our menu?<br />
+        <a href="menu.html" style="color:var(--caramel-dark);font-weight:800;text-decoration:none;display:inline-block;margin-top:4px;">📖 Open Digital Menu &rarr;</a>
+      </div>
+    </div>
+  </div>
+
   <div class="pos-shell">
     <!-- Top Bar -->
     <header class="topbar">
@@ -35,11 +55,29 @@
         <button class="nav-tab" data-tab="menu-qr">📱 Menu &amp; QR</button>
       </nav>
 
-      <div class="status-pill" title="All orders save directly onto this tablet first, so slow or disconnected Wi-Fi never loses sales.">
-        <span class="status-dot" id="netDot"></span>
-        <span id="netText">Offline-Ready</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button class="qr-toggle-pill" id="qrLiveToggleBtn" style="display:none;" title="Open or pause customer phone self-ordering">
+          📲 QR: OPEN
+        </button>
+        <div class="status-pill" title="All orders save onto this tablet first, so slow or disconnected Wi-Fi never loses sales.">
+          <span class="status-dot" id="netDot"></span>
+          <span id="netText">Offline-Ready</span>
+        </div>
+        <button class="lock-btn" id="lockPosBtn" style="display:none;" title="Lock POS screen">🔒</button>
       </div>
     </header>
+
+    <!-- GLOBAL INCOMING QR ORDER ALERT BANNER (Shows across any tab when a phone order arrives) -->
+    <div class="incoming-qr-banner" id="incomingQrBanner" style="display:none;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:20px;">📲</span>
+        <div>
+          <strong id="incomingBannerTitle">1 Incoming QR Order Waiting for Verification!</strong>
+          <span style="font-size:12.5px;opacity:0.92;margin-left:6px;" id="incomingBannerSub">Check GCash Ref # or collect Cash before prepping.</span>
+        </div>
+      </div>
+      <button class="incoming-banner-btn" id="viewIncomingBtn">Review Now &rarr;</button>
+    </div>
 
     <!-- TAB 1: REGISTER -->
     <section class="view-panel active" id="tab-register">
@@ -56,6 +94,15 @@
       </div>
 
       <aside class="ticket-sidebar">
+        <!-- Banner shown when cashier clicks "Take Cash / Edit" on an incoming QR order -->
+        <div class="editing-qr-strip" id="editingQrStrip" style="display:none;">
+          <div>
+            <strong>📲 Reviewing QR Order</strong>
+            <div style="font-size:11.5px;" id="editingQrLabel">Adjust items/discount or tap Charge</div>
+          </div>
+          <button type="button" class="cancel-qr-edit-btn" id="cancelQrEditBtn">Cancel</button>
+        </div>
+
         <div class="ticket-header">
           <div class="customer-row">
             <input type="text" id="customerNameInput" class="customer-input" placeholder="Customer Name (e.g. Juan)" autocomplete="off" />
@@ -107,13 +154,24 @@
       </aside>
     </section>
 
-    <!-- TAB 2: ACTIVE ORDERS -->
+    <!-- TAB 2: ACTIVE ORDERS & INCOMING QR INBOX -->
     <section class="view-panel" id="tab-orders">
       <div class="page-scroll">
+        <!-- INCOMING QR ORDERS WAITING FOR VERIFICATION -->
+        <div id="incomingQrSection" style="display:none;margin-bottom:24px;">
+          <div class="section-header" style="margin-bottom:10px;">
+            <div>
+              <h2 style="color:var(--amber);">📲 Incoming Phone QR Orders (<span id="incomingCountLabel">0</span>)</h2>
+              <div style="font-size:13px;color:var(--text-muted);">Verify GCash Ref # or take Cash at the counter before starting kitchen prep.</div>
+            </div>
+          </div>
+          <div class="orders-grid" id="incomingOrdersGrid"></div>
+        </div>
+
         <div class="section-header">
           <div>
-            <h2>Active Customer Orders</h2>
-            <div style="font-size:13px;color:var(--text-muted);">Tracked by customer name. Tap Ready when drinks/food are up, then Complete when picked up.</div>
+            <h2>Active Prep &amp; Ready Queue</h2>
+            <div style="font-size:13px;color:var(--text-muted);">Tracked by customer name. Marking Ready notifies QR customers live on their phone!</div>
           </div>
           <div style="display:flex;gap:8px;">
             <button class="btn-secondary" id="toggleCompletedOrdersBtn">Show Completed Today</button>
@@ -129,7 +187,7 @@
         <div class="section-header">
           <div>
             <h2>Sales Summary &amp; History</h2>
-            <div style="font-size:13px;color:var(--text-muted);">Stored safely on this tablet even without internet. Export to CSV anytime.</div>
+            <div style="font-size:13px;color:var(--text-muted);">Includes both counter POS orders and verified QR phone orders. Export CSV anytime.</div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <input type="date" id="salesDateFilter" class="customer-input" style="width:auto;padding:8px 12px;" />
@@ -172,32 +230,84 @@
       </div>
     </section>
 
-    <!-- TAB 4: MENU & QR CODE -->
+    <!-- TAB 4: MENU, QR & E-WALLET SETTINGS -->
     <section class="view-panel" id="tab-menu-qr">
       <div class="page-scroll">
+        <!-- QR Standee Generator -->
         <div class="qr-banner">
           <div class="qr-preview-box">
             <div style="font-weight:800;font-size:13px;letter-spacing:1px;color:var(--espresso);margin-bottom:6px;">TAMBAYAN CAFE MENU</div>
             <div id="qrCodeContainer"></div>
-            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Scan with phone camera</div>
+            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Scan to View &amp; Order</div>
           </div>
           <div class="qr-info">
-            <h2 style="margin:0 0 6px;">Customer QR Menu Generator</h2>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <h2 style="margin:0;">Customer QR Menu &amp; Ordering</h2>
+              <span class="pill" id="cloudConnectionBadge">Offline Mode</span>
+            </div>
             <div style="font-size:13.5px;color:var(--text-muted);line-height:1.45;">
-              Once you upload the <code>app</code> folder to a free host (like Netlify Drop or Cloudflare Pages — ₱0/month), paste your public <code>menu.html</code> link below to generate and print your counter/table QR standee.
+              Universal QR link for tables and counter. Customers use this exact same QR code to browse the menu and submit phone orders.
             </div>
             <input type="text" id="qrUrlInput" class="url-input" placeholder="https://tambayan-cafe.netlify.app/menu.html" />
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
               <button class="btn-primary" id="printQrCardBtn" style="flex:0 0 auto;">🖨️ Print QR Standee</button>
-              <a href="menu.html" target="_blank" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">👀 Preview Customer Menu</a>
+              <a href="menu.html" target="_blank" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">👀 Preview Customer QR Page</a>
             </div>
+          </div>
+        </div>
+
+        <!-- PHASE 2: GCASH / QR PH & ANTI-SPAM SETTINGS -->
+        <div class="settings-card" id="qrSettingsCard">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+            <div>
+              <h3 style="margin:0 0 4px;font-size:17px;">💳 Phone Self-Ordering &amp; GCash / QR Ph Settings</h3>
+              <div style="font-size:13px;color:var(--text-muted);" id="qrSettingsHint">
+                Configure the GCash / QR Ph details customers see on their phone at checkout, plus optional Standee PIN protection.
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-grid">
+            <div>
+              <label class="mod-group-title" style="display:block;">E-Wallet Title</label>
+              <input type="text" id="ewalletLabelInput" class="customer-input" style="width:100%;" placeholder="GCash / QR Ph" value="GCash / QR Ph" />
+            </div>
+            <div>
+              <label class="mod-group-title" style="display:block;">Account Name Shown to Customer</label>
+              <input type="text" id="ewalletNameInput" class="customer-input" style="width:100%;" placeholder="e.g. Tambayan Cafe / J. E." />
+            </div>
+            <div>
+              <label class="mod-group-title" style="display:block;">GCash / Mobile Number (Copyable by Customer)</label>
+              <input type="text" id="ewalletNumberInput" class="customer-input" style="width:100%;" placeholder="e.g. 0917 123 4567" />
+            </div>
+            <div>
+              <label class="mod-group-title" style="display:block;">Upload GCash / QR Ph Image (Auto-compressed)</label>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <input type="file" id="ewalletQrFileInput" accept="image/*" style="font-size:13px;max-width:230px;" />
+                <button type="button" class="btn-secondary" id="clearEwalletQrBtn" style="min-height:34px;padding:4px 10px;font-size:12px;display:none;">Remove QR</button>
+              </div>
+              <div id="ewalletQrPreviewWrap" style="margin-top:8px;display:none;">
+                <img id="ewalletQrPreviewImg" alt="GCash QR Preview" style="max-width:130px;border-radius:10px;border:1.5px solid var(--border);" />
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top:14px;padding-top:14px;border-top:1px dashed var(--border);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <label style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;cursor:pointer;">
+                <input type="checkbox" id="requirePinCheckbox" style="width:18px;height:18px;" />
+                Require Standee Code on Phone Orders (Anti-Prank)
+              </label>
+              <input type="text" id="standeePinInput" class="customer-input" placeholder="Code (e.g. 25)" style="width:140px;padding:7px 10px;font-size:14px;" />
+            </div>
+            <button type="button" class="btn-primary" id="saveQrSettingsBtn" style="flex:0 0 auto;padding:10px 18px;">💾 Save QR Settings</button>
           </div>
         </div>
 
         <div class="section-header">
           <div>
             <h2>Menu Manager (<span id="menuTotalCount">0</span> items)</h2>
-            <div style="font-size:13px;color:var(--text-muted);">Toggle Sold Out or adjust prices directly on the tablet.</div>
+            <div style="font-size:13px;color:var(--text-muted);">Toggle Sold Out or adjust prices — syncs live to customers' QR menus when connected!</div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn-primary" id="addNewItemBtn" style="flex:0 0 auto;padding:10px 16px;">+ Add Item</button>
@@ -246,7 +356,7 @@
   <div class="modal-backdrop" id="checkoutModal">
     <div class="modal-box">
       <div class="modal-head">
-        <h3>Checkout Order</h3>
+        <h3 id="checkoutModalHeading">Checkout Order</h3>
         <button class="modal-close" id="closeCheckoutModal">&times;</button>
       </div>
       <div class="modal-body">
@@ -282,7 +392,7 @@
 
         <div id="refSection" style="display:none;">
           <div class="mod-group-title">Reference / Note (Optional)</div>
-          <input type="text" id="payRefInput" class="customer-input" style="width:100%;" placeholder="Last 4 digits of GCash/ref # (optional)" />
+          <input type="text" id="payRefInput" class="customer-input" style="width:100%;" placeholder="Last 4-6 digits of GCash/ref # (optional)" />
         </div>
       </div>
       <div class="modal-foot">
@@ -338,6 +448,12 @@
   <!-- Printable Container for QR Standee or Order Slip -->
   <div id="printableArea" style="display:none;"></div>
 
+  <!-- Firebase Compat SDKs (Gracefully skipped if offline on cold uncached boot) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <script src="firebase-config.js"></script>
+  <script src="cloud-sync.js"></script>
   <script src="menu-data.js"></script>
   <script src="qrcode-gen.js"></script>
   <script src="pos.js"></script>

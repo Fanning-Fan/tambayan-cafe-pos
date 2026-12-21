@@ -1,4 +1,4 @@
-// Tambayan Cafe - Offline-First Tablet POS Logic
+// Tambayan Cafe - Offline-First + Phase 2 Live QR Self-Ordering Tablet POS
 // Compatible with iPadOS 16.7 Safari & Samsung/Android Chrome
 
 (function () {
@@ -6,24 +6,36 @@
     MENU: "tambayan_menu_v1",
     ORDERS: "tambayan_orders_v1",
     COUNTER: "tambayan_order_seq_v1",
-    QR_URL: "tambayan_qr_url_v1"
+    QR_URL: "tambayan_qr_url_v1",
+    STORE_CFG: "tambayan_store_cfg_v1"
   };
 
-  // Register Service Worker when served over HTTP/HTTPS
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js").catch(() => {});
     });
   }
 
+  const Cloud = window.TambayanCloud || { isConfigured: false };
+
   // State
   let menuItems = loadMenu();
   let orders = loadOrders();
+  let storeConfig = loadLocalStoreConfig();
   let selectedCategory = "all";
   let searchQuery = "";
   let orderType = "Dine-In";
   let cart = [];
   let showCompletedOrders = false;
+
+  // Phase 2 live QR state
+  let staffUser = null;
+  let unsubOrders = null;
+  let unsubStore = null;
+  let unsubMenu = null;
+  let knownPendingIds = new Set();
+  let initialCloudSyncDone = false;
+  let editingQrOrder = null; // Set when cashier clicks "Take Cash / Edit" on an incoming QR order
 
   // Active modifier modal state
   let pendingItem = null;
@@ -45,8 +57,11 @@
     return JSON.parse(JSON.stringify(window.TAMBAYAN_DEFAULT_MENU));
   }
 
-  function saveMenu() {
+  function saveMenu(pushToCloud) {
     localStorage.setItem(STORAGE_KEYS.MENU, JSON.stringify(menuItems));
+    if (pushToCloud !== false && Cloud.isConfigured && staffUser) {
+      Cloud.pushMenu(menuItems).catch(() => {});
+    }
   }
 
   function loadOrders() {
@@ -59,7 +74,26 @@
 
   function saveOrders() {
     localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(orders));
-    updateActiveBadge();
+    updateActiveBadgeAndBanner();
+  }
+
+  function loadLocalStoreConfig() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.STORE_CFG);
+      if (raw) return JSON.parse(raw);
+    } catch (e) {}
+    return {
+      qrOrderingOpen: true,
+      requirePin: false,
+      ewalletLabel: "GCash / QR Ph",
+      ewalletAccountName: "Tambayan Cafe",
+      ewalletNumber: "",
+      ewalletQrDataUrl: ""
+    };
+  }
+
+  function saveLocalStoreConfig() {
+    localStorage.setItem(STORAGE_KEYS.STORE_CFG, JSON.stringify(storeConfig));
   }
 
   function nextOrderNumber() {
@@ -72,6 +106,12 @@
         if (parsed.date === today) seq = parsed;
       }
     } catch (e) {}
+    // Also ensure seq is ahead of any verified orders already loaded from cloud today
+    orders.forEach((o) => {
+      if (o.dateStr === today && Number(o.orderNumber) > seq.num) {
+        seq.num = Number(o.orderNumber);
+      }
+    });
     seq.num += 1;
     localStorage.setItem(STORAGE_KEYS.COUNTER, JSON.stringify(seq));
     return seq.num;
@@ -97,7 +137,7 @@
       .replace(/"/g, "&quot;");
   }
 
-  // Clock & Network status
+  // Clock & Network Status
   function updateClockAndNet() {
     const now = new Date();
     const timeStr = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -109,10 +149,10 @@
     const txt = document.getElementById("netText");
     if (online) {
       dot.classList.remove("offline");
-      txt.textContent = "Online • Saved Locally";
+      txt.textContent = Cloud.isConfigured && staffUser ? "Live QR • Synced" : "Online • Local";
     } else {
       dot.classList.add("offline");
-      txt.textContent = "Offline Mode • Saving Locally";
+      txt.textContent = "Offline • Saving Locally";
     }
   }
   window.addEventListener("online", updateClockAndNet);
@@ -120,22 +160,190 @@
   setInterval(updateClockAndNet, 15000);
   updateClockAndNet();
 
-  // Navigation Tabs
-  document.querySelectorAll(".nav-tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".nav-tab").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".view-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      const tab = btn.dataset.tab;
-      document.getElementById("tab-" + tab).classList.add("active");
-      if (tab === "orders") renderOrders();
-      if (tab === "sales") renderSales();
-      if (tab === "menu-qr") {
-        renderMenuManager();
-        renderQrPreview();
+  // Phase 2: Staff PIN Auth & Real-Time Listeners
+  function initCloudIntegration() {
+    const badge = document.getElementById("cloudConnectionBadge");
+    if (!Cloud.isConfigured) {
+      badge.textContent = "Setup Needed for Live QR (See FIREBASE_SETUP_STEPS.md)";
+      badge.className = "pill preparing";
+      populateQrSettingsForm();
+      return;
+    }
+
+    const lockOverlay = document.getElementById("staffLockOverlay");
+    const qrToggleBtn = document.getElementById("qrLiveToggleBtn");
+    const lockPosBtn = document.getElementById("lockPosBtn");
+
+    Cloud.onStaffAuthChanged(async (user) => {
+      staffUser = user;
+      updateClockAndNet();
+
+      if (!user) {
+        lockOverlay.style.display = "flex";
+        qrToggleBtn.style.display = "none";
+        lockPosBtn.style.display = "none";
+        teardownCloudListeners();
+        return;
+      }
+
+      lockOverlay.style.display = "none";
+      qrToggleBtn.style.display = "inline-flex";
+      lockPosBtn.style.display = "inline-flex";
+      badge.textContent = "🟢 Live QR Self-Ordering Connected";
+      badge.className = "pill ready";
+
+      try {
+        await Cloud.ensureInitialDocs(menuItems);
+        const pin = await Cloud.getStandeePin();
+        document.getElementById("standeePinInput").value = pin;
+      } catch (e) {}
+
+      startCloudListeners();
+    });
+
+    document.getElementById("staffLoginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pinVal = document.getElementById("staffPinInput").value;
+      const errEl = document.getElementById("staffLoginError");
+      const btn = document.getElementById("staffUnlockBtn");
+      errEl.style.display = "none";
+      btn.disabled = true;
+      btn.textContent = "Unlocking...";
+      try {
+        await Cloud.signInStaffWithPin(pinVal);
+        document.getElementById("staffPinInput").value = "";
+      } catch (err) {
+        errEl.textContent = "Incorrect Staff PIN (or staff@tambayan.cafe user not created yet in Firebase Auth).";
+        errEl.style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔓 Unlock POS";
       }
     });
+
+    lockPosBtn.addEventListener("click", async () => {
+      if (confirm("Lock this POS tablet? You will need the Staff PIN to unlock it again.")) {
+        await Cloud.signOutStaff();
+      }
+    });
+
+    qrToggleBtn.addEventListener("click", async () => {
+      const nextOpen = !storeConfig.qrOrderingOpen;
+      storeConfig.qrOrderingOpen = nextOpen;
+      saveLocalStoreConfig();
+      renderQrTogglePill();
+      try {
+        await Cloud.updateStoreConfig({ qrOrderingOpen: nextOpen });
+      } catch (e) {
+        alert("Could not update QR status — check internet connection.");
+      }
+    });
+  }
+
+  function teardownCloudListeners() {
+    if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+    if (unsubStore) { unsubStore(); unsubStore = null; }
+    if (unsubMenu) { unsubMenu(); unsubMenu = null; }
+    initialCloudSyncDone = false;
+  }
+
+  function startCloudListeners() {
+    teardownCloudListeners();
+
+    unsubStore = Cloud.listenStoreConfig((cfg) => {
+      if (!cfg) return;
+      storeConfig = Object.assign({}, storeConfig, cfg);
+      saveLocalStoreConfig();
+      renderQrTogglePill();
+      populateQrSettingsForm();
+    });
+
+    unsubMenu = Cloud.listenMenu((remoteItems) => {
+      if (Array.isArray(remoteItems) && remoteItems.length > 0) {
+        menuItems = remoteItems;
+        localStorage.setItem(STORAGE_KEYS.MENU, JSON.stringify(menuItems));
+        renderMenuGrid();
+        if (document.getElementById("tab-menu-qr").classList.contains("active")) {
+          renderMenuManager();
+        }
+      }
+    });
+
+    unsubOrders = Cloud.listenStaffOrders((cloudList) => {
+      // Merge cloud orders with any offline-punched local orders
+      const byId = new Map();
+      orders.forEach((localOrd) => byId.set(localOrd.id, localOrd));
+
+      let hasBrandNewPending = false;
+      cloudList.forEach((cOrd) => {
+        if (!cOrd.dateStr && cOrd.createdAt) {
+          cOrd.dateStr = localDateStr(new Date(cOrd.createdAt));
+        }
+        if (cOrd.status === "pending_verification" && !knownPendingIds.has(cOrd.id)) {
+          knownPendingIds.add(cOrd.id);
+          if (initialCloudSyncDone) hasBrandNewPending = true;
+        }
+        byId.set(cOrd.id, cOrd);
+      });
+
+      // Push any local-only orders to cloud in background
+      const cloudIds = new Set(cloudList.map((c) => c.id));
+      orders.forEach((localOrd) => {
+        if (!cloudIds.has(localOrd.id) && navigator.onLine) {
+          Cloud.upsertOrder(localOrd).catch(() => {});
+        }
+      });
+
+      orders = Array.from(byId.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      initialCloudSyncDone = true;
+      saveOrders();
+
+      if (hasBrandNewPending) {
+        Cloud.playChime("incoming");
+      }
+      if (document.getElementById("tab-orders").classList.contains("active")) {
+        renderOrders();
+      }
+      if (document.getElementById("tab-sales").classList.contains("active")) {
+        renderSales();
+      }
+    });
+  }
+
+  function renderQrTogglePill() {
+    const btn = document.getElementById("qrLiveToggleBtn");
+    if (storeConfig.qrOrderingOpen) {
+      btn.classList.remove("paused");
+      btn.textContent = "📲 QR Orders: OPEN";
+    } else {
+      btn.classList.add("paused");
+      btn.textContent = "⏸️ QR Orders: PAUSED";
+    }
+  }
+
+  // Navigation Tabs
+  function switchToTab(tabName) {
+    document.querySelectorAll(".nav-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === tabName);
+    });
+    document.querySelectorAll(".view-panel").forEach((p) => p.classList.remove("active"));
+    document.getElementById("tab-" + tabName).classList.add("active");
+    if (tabName === "orders") renderOrders();
+    if (tabName === "sales") renderSales();
+    if (tabName === "menu-qr") {
+      renderMenuManager();
+      renderQrPreview();
+      populateQrSettingsForm();
+    }
+  }
+
+  document.querySelectorAll(".nav-tab").forEach((btn) => {
+    btn.addEventListener("click", () => switchToTab(btn.dataset.tab));
   });
+
+  document.getElementById("viewIncomingBtn").addEventListener("click", () => switchToTab("orders"));
 
   // Categories & Register Grid
   function renderCategories() {
@@ -225,12 +433,15 @@
   });
 
   // Order Type Toggle
-  document.querySelectorAll(".type-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".type-btn").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      orderType = btn.dataset.ordertype;
+  function setOrderTypeUI(typeVal) {
+    orderType = typeVal;
+    document.querySelectorAll(".type-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.ordertype === typeVal);
     });
+  }
+
+  document.querySelectorAll(".type-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setOrderTypeUI(btn.dataset.ordertype));
   });
 
   // Modifier Modal
@@ -401,13 +612,22 @@
   }
 
   function renderCart() {
+    const strip = document.getElementById("editingQrStrip");
+    if (editingQrOrder) {
+      strip.style.display = "flex";
+      document.getElementById("editingQrLabel").textContent =
+        `${editingQrOrder.customerName} (${editingQrOrder.paymentMethod}${editingQrOrder.paymentRef ? " • Ref " + editingQrOrder.paymentRef : ""})`;
+    } else {
+      strip.style.display = "none";
+    }
+
     const list = document.getElementById("cartList");
     if (cart.length === 0) {
       list.innerHTML = `<div class="cart-empty">Tap any item on the left to build an order.</div>`;
     } else {
       list.innerHTML = cart.map((c, idx) => {
         const isPika = c.unitPrice <= 20;
-        const details = [...c.mods, c.note ? `Note: ${c.note}` : ""].filter(Boolean).join(" • ");
+        const details = [...(c.mods || []), c.note ? `Note: ${c.note}` : ""].filter(Boolean).join(" • ");
         return `
           <div class="cart-item">
             <div class="cart-item-top">
@@ -461,8 +681,23 @@
 
     const chargeBtn = document.getElementById("chargeBtn");
     chargeBtn.disabled = cart.length === 0;
-    chargeBtn.textContent = cart.length === 0 ? "Charge ₱0" : `Charge ${formatPHP(grandTotal)}`;
+    if (cart.length === 0) {
+      chargeBtn.textContent = "Charge ₱0";
+    } else if (editingQrOrder) {
+      chargeBtn.textContent = `Verify & Charge ${formatPHP(grandTotal)}`;
+    } else {
+      chargeBtn.textContent = `Charge ${formatPHP(grandTotal)}`;
+    }
   }
+
+  document.getElementById("cancelQrEditBtn").addEventListener("click", () => {
+    editingQrOrder = null;
+    cart = [];
+    document.getElementById("customerNameInput").value = "";
+    document.getElementById("discountSelect").value = "none";
+    document.getElementById("customDiscountRow").style.display = "none";
+    renderCart();
+  });
 
   document.getElementById("discountSelect").addEventListener("change", (e) => {
     document.getElementById("customDiscountRow").style.display = e.target.value === "custom" ? "block" : "none";
@@ -471,7 +706,8 @@
   document.getElementById("customDiscountInput").addEventListener("input", renderCart);
 
   document.getElementById("clearCartBtn").addEventListener("click", () => {
-    if (cart.length === 0) return;
+    if (cart.length === 0 && !editingQrOrder) return;
+    editingQrOrder = null;
     cart = [];
     document.getElementById("customerNameInput").value = "";
     document.getElementById("discountSelect").value = "none";
@@ -483,11 +719,18 @@
   document.getElementById("chargeBtn").addEventListener("click", () => {
     if (cart.length === 0) return;
     const { grandTotal } = calculateTotals();
+    document.getElementById("checkoutModalHeading").textContent = editingQrOrder
+      ? "Verify & Complete QR Order"
+      : "Checkout Order";
     document.getElementById("checkoutCustomerInput").value = document.getElementById("customerNameInput").value.trim();
     document.getElementById("checkoutTotalDue").textContent = formatPHP(grandTotal);
-    document.getElementById("payRefInput").value = "";
 
-    selectPayMethod("Cash");
+    const initMethod = editingQrOrder && editingQrOrder.paymentMethod && editingQrOrder.paymentMethod !== "Cash"
+      ? "GCash"
+      : "Cash";
+    document.getElementById("payRefInput").value = editingQrOrder ? editingQrOrder.paymentRef || "" : "";
+
+    selectPayMethod(initMethod);
     buildQuickCashButtons(grandTotal);
     document.getElementById("cashTenderedInput").value = Math.ceil(grandTotal);
     updateChangeBanner();
@@ -558,36 +801,69 @@
 
   document.getElementById("completeSaleBtn").addEventListener("click", () => {
     if (cart.length === 0) return;
-    const seqNum = nextOrderNumber();
+    const seqNum = editingQrOrder && editingQrOrder.orderNumber ? editingQrOrder.orderNumber : nextOrderNumber();
     const rawName = document.getElementById("checkoutCustomerInput").value.trim();
     const customerName = rawName || `Walk-in #${seqNum}`;
     const { subtotal, discount, discType, grandTotal } = calculateTotals();
     const tendered = selectedPayMethod === "Cash" ? Number(document.getElementById("cashTenderedInput").value) || grandTotal : grandTotal;
     const change = selectedPayMethod === "Cash" ? Math.max(0, tendered - grandTotal) : 0;
 
-    const newOrder = {
-      id: "ord_" + Date.now(),
-      orderNumber: seqNum,
-      customerName,
-      orderType,
-      items: JSON.parse(JSON.stringify(cart)),
-      subtotal,
-      discount,
-      discountType: discType,
-      total: grandTotal,
-      paymentMethod: selectedPayMethod,
-      paymentRef: document.getElementById("payRefInput").value.trim(),
-      cashTendered: tendered,
-      changeDue: change,
-      status: "preparing", // preparing | ready | completed | voided
-      createdAt: new Date().toISOString(),
-      dateStr: localDateStr(new Date())
-    };
+    if (editingQrOrder) {
+      // Update existing incoming QR order and move it into Preparing!
+      const updated = Object.assign({}, editingQrOrder, {
+        orderNumber: seqNum,
+        customerName,
+        orderType,
+        items: JSON.parse(JSON.stringify(cart)),
+        subtotal,
+        discount,
+        discountType: discType,
+        total: grandTotal,
+        paymentMethod: selectedPayMethod,
+        paymentRef: document.getElementById("payRefInput").value.trim(),
+        cashTendered: tendered,
+        changeDue: change,
+        status: "preparing",
+        verifiedAt: new Date().toISOString(),
+        dateStr: editingQrOrder.dateStr || localDateStr(new Date())
+      });
+      const idx = orders.findIndex((x) => x.id === updated.id);
+      if (idx >= 0) orders[idx] = updated;
+      else orders.unshift(updated);
 
-    orders.unshift(newOrder);
-    saveOrders();
+      saveOrders();
+      if (Cloud.isConfigured && staffUser) {
+        Cloud.upsertOrder(updated).catch(() => {});
+      }
+      editingQrOrder = null;
+    } else {
+      const newOrder = {
+        id: "ord_" + Date.now(),
+        source: "pos",
+        orderNumber: seqNum,
+        customerName,
+        orderType,
+        items: JSON.parse(JSON.stringify(cart)),
+        subtotal,
+        discount,
+        discountType: discType,
+        total: grandTotal,
+        paymentMethod: selectedPayMethod,
+        paymentRef: document.getElementById("payRefInput").value.trim(),
+        cashTendered: tendered,
+        changeDue: change,
+        status: "preparing",
+        createdAt: new Date().toISOString(),
+        dateStr: localDateStr(new Date())
+      };
 
-    // Reset register
+      orders.unshift(newOrder);
+      saveOrders();
+      if (Cloud.isConfigured && staffUser) {
+        Cloud.upsertOrder(newOrder).catch(() => {});
+      }
+    }
+
     cart = [];
     document.getElementById("customerNameInput").value = "";
     document.getElementById("discountSelect").value = "none";
@@ -596,10 +872,22 @@
     renderCart();
   });
 
-  // Active Orders View
-  function updateActiveBadge() {
-    const activeCount = orders.filter((o) => o.status === "preparing" || o.status === "ready").length;
-    document.getElementById("activeOrderBadge").textContent = activeCount;
+  // Active Orders & Incoming QR Inbox
+  function updateActiveBadgeAndBanner() {
+    const incoming = orders.filter((o) => o.status === "pending_verification");
+    const activePrep = orders.filter((o) => o.status === "preparing" || o.status === "ready");
+    document.getElementById("activeOrderBadge").textContent = incoming.length + activePrep.length;
+
+    const banner = document.getElementById("incomingQrBanner");
+    if (incoming.length > 0) {
+      banner.style.display = "flex";
+      document.getElementById("incomingBannerTitle").textContent =
+        incoming.length === 1
+          ? `1 Incoming QR Order (${incoming[0].customerName}) Waiting for Verification!`
+          : `${incoming.length} Incoming QR Orders Waiting for Verification!`;
+    } else {
+      banner.style.display = "none";
+    }
   }
 
   document.getElementById("toggleCompletedOrdersBtn").addEventListener("click", (e) => {
@@ -609,6 +897,107 @@
   });
 
   function renderOrders() {
+    // 1. Render Incoming QR Orders Waiting for Verification
+    const incoming = orders.filter((o) => o.status === "pending_verification");
+    const incSec = document.getElementById("incomingQrSection");
+    const incGrid = document.getElementById("incomingOrdersGrid");
+    document.getElementById("incomingCountLabel").textContent = incoming.length;
+
+    if (incoming.length > 0) {
+      incSec.style.display = "block";
+      incGrid.innerHTML = incoming.map((o) => {
+        const time = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        const minsAgo = Math.max(0, Math.floor((Date.now() - new Date(o.createdAt).getTime()) / 60000));
+        const spotText = o.spotNote ? ` • Spot: ${o.spotNote}` : "";
+        const isCash = o.paymentMethod === "Cash";
+        const payLabel = isCash
+          ? `💵 Pay Cash at Counter — Collect ${formatPHP(o.total)}`
+          : `📱 ${escapeHtml(o.paymentMethod || "GCash")} • Ref #: ${escapeHtml(o.paymentRef || "None")} (${formatPHP(o.total)})`;
+
+        const itemsHtml = (o.items || []).map((it) => {
+          const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
+          return `<div><strong>${it.qty}x ${escapeHtml(it.name)}</strong>${mods ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(mods)}</div>` : ""}</div>`;
+        }).join("");
+
+        return `
+          <div class="order-card incoming-qr">
+            <div class="order-head">
+              <div>
+                <div class="order-customer">📲 ${escapeHtml(o.customerName)}</div>
+                <div class="order-sub">${escapeHtml(o.orderType)}${escapeHtml(spotText)} • ${time} (${minsAgo}m ago)</div>
+              </div>
+              <span class="pill preparing">VERIFY</span>
+            </div>
+            <div class="qr-pay-box ${isCash ? "cash-unpaid" : ""}">${payLabel}</div>
+            <div class="order-items-list">${itemsHtml}</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;">
+              <button class="btn-status btn-ready" data-qrverify="${o.id}" title="Approve payment & send straight to Preparing">✅ Verify &amp; Prep</button>
+              <button class="btn-status btn-complete" data-qredit="${o.id}" title="Open in Register for Cash Change, Senior Discount, or item edits">💵 Cash / Edit</button>
+              <button class="btn-secondary" style="min-height:42px;padding:8px 11px;color:var(--red);border-color:var(--red);" data-qrdecline="${o.id}">✕</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      incGrid.querySelectorAll("button[data-qrverify]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const ord = orders.find((x) => x.id === btn.dataset.qrverify);
+          if (!ord) return;
+          ord.orderNumber = ord.orderNumber || nextOrderNumber();
+          ord.status = "preparing";
+          ord.verifiedAt = new Date().toISOString();
+          ord.dateStr = ord.dateStr || localDateStr(new Date());
+          saveOrders();
+          if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
+          renderOrders();
+        });
+      });
+
+      incGrid.querySelectorAll("button[data-qredit]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const ord = orders.find((x) => x.id === btn.dataset.qredit);
+          if (!ord) return;
+          editingQrOrder = ord;
+          cart = (ord.items || []).map((it) => ({
+            sig: `${it.itemId || it.name}::${(it.mods || []).join("|")}::${it.note || ""}`,
+            itemId: it.itemId || "",
+            name: it.name,
+            unitPrice: Number(it.unitPrice) || 0,
+            mods: it.mods || [],
+            note: it.note || "",
+            qty: Number(it.qty) || 1
+          }));
+          document.getElementById("customerNameInput").value = ord.customerName || "";
+          setOrderTypeUI(ord.orderType === "Takeout" ? "Takeout" : "Dine-In");
+          document.getElementById("discountSelect").value = "none";
+          document.getElementById("customDiscountRow").style.display = "none";
+          renderCart();
+          switchToTab("register");
+        });
+      });
+
+      incGrid.querySelectorAll("button[data-qrdecline]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const ord = orders.find((x) => x.id === btn.dataset.qrdecline);
+          if (!ord) return;
+          const reason = prompt(
+            `Decline QR order from ${ord.customerName}? Enter short message shown on their phone:`,
+            "Please check with staff at the counter"
+          );
+          if (reason === null) return;
+          ord.status = "declined";
+          ord.declineReason = reason.trim() || "Order cancelled — please see staff at the counter.";
+          saveOrders();
+          if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
+          renderOrders();
+        });
+      });
+    } else {
+      incSec.style.display = "none";
+      incGrid.innerHTML = "";
+    }
+
+    // 2. Render Active Preparing / Ready Queue
     const grid = document.getElementById("ordersGrid");
     const today = localDateStr(new Date());
     const visible = orders.filter((o) => {
@@ -619,7 +1008,7 @@
 
     if (visible.length === 0) {
       grid.innerHTML = `<div style="grid-column:1/-1;padding:40px;text-align:center;color:var(--text-muted);background:#fff;border-radius:14px;border:1.5px solid var(--border);">
-        No active orders waiting right now. New orders punched at the Register appear here by Customer Name.
+        No active orders in prep right now. Counter orders and verified QR phone orders appear here by Customer Name.
       </div>`;
       return;
     }
@@ -627,7 +1016,9 @@
     grid.innerHTML = visible.map((o) => {
       const time = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const minsAgo = Math.max(0, Math.floor((Date.now() - new Date(o.createdAt).getTime()) / 60000));
-      const itemsHtml = o.items.map((it) => {
+      const spotText = o.spotNote ? ` • Spot: ${o.spotNote}` : "";
+      const qrBadge = o.source === "qr" ? "📲 " : "";
+      const itemsHtml = (o.items || []).map((it) => {
         const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
         return `<div><strong>${it.qty}x ${escapeHtml(it.name)}</strong>${mods ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(mods)}</div>` : ""}</div>`;
       }).join("");
@@ -637,7 +1028,7 @@
         actionButtons = `<button class="btn-status btn-ready" data-oid="${o.id}" data-next="ready">🔔 Mark Ready</button>
                          <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✓ Served</button>`;
       } else if (o.status === "ready") {
-        actionButtons = `<button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✅ Complete / Picked Up</button>`;
+        actionButtons = `<button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✅ Complete / Served</button>`;
       } else {
         actionButtons = `<button class="btn-secondary" style="width:100%;min-height:38px;padding:6px;" data-oid="${o.id}" data-next="preparing">↩ Reopen Order</button>`;
       }
@@ -646,14 +1037,14 @@
         <div class="order-card ${o.status}">
           <div class="order-head">
             <div>
-              <div class="order-customer">${escapeHtml(o.customerName)}</div>
-              <div class="order-sub">#${o.orderNumber} • ${escapeHtml(o.orderType)} • ${time} (${minsAgo}m ago)</div>
+              <div class="order-customer">${qrBadge}${escapeHtml(o.customerName)}</div>
+              <div class="order-sub">#${o.orderNumber || "-"} • ${escapeHtml(o.orderType)}${escapeHtml(spotText)} • ${time} (${minsAgo}m ago)</div>
             </div>
             <span class="pill ${o.status}">${o.status.toUpperCase()}</span>
           </div>
           <div class="order-items-list">${itemsHtml}</div>
           <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;">
-            <span>${escapeHtml(o.paymentMethod)}</span>
+            <span>${escapeHtml(o.paymentMethod)}${o.paymentRef ? ` (Ref ${escapeHtml(o.paymentRef)})` : ""}</span>
             <span>${formatPHP(o.total)}</span>
           </div>
           <div class="order-actions">${actionButtons}</div>
@@ -667,27 +1058,33 @@
         if (!ord) return;
         ord.status = btn.dataset.next;
         saveOrders();
+        if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
         renderOrders();
       });
     });
   }
 
-  // Sales & Reports View
+  // Sales & Reports View (Counts only verified/active/completed orders, never unverified pending or declined/voided)
   const salesDateInput = document.getElementById("salesDateFilter");
   salesDateInput.value = localDateStr(new Date());
   salesDateInput.addEventListener("change", renderSales);
 
+  function isCountableSale(o) {
+    return o.status !== "voided" && o.status !== "declined" && o.status !== "pending_verification";
+  }
+
   function renderSales() {
     const targetDate = salesDateInput.value || localDateStr(new Date());
-    const dayOrders = orders.filter((o) => o.dateStr === targetDate && o.status !== "voided");
+    const dayOrders = orders.filter((o) => o.dateStr === targetDate && isCountableSale(o));
 
-    const gross = dayOrders.reduce((s, o) => s + o.total, 0);
+    const gross = dayOrders.reduce((s, o) => s + (Number(o.total) || 0), 0);
     const byPay = { Cash: 0, GCash: 0, Maya: 0, "Bank / Card": 0 };
     const itemTally = {};
 
     dayOrders.forEach((o) => {
-      byPay[o.paymentMethod] = (byPay[o.paymentMethod] || 0) + o.total;
-      o.items.forEach((it) => {
+      const m = o.paymentMethod && byPay[o.paymentMethod] !== undefined ? o.paymentMethod : "GCash";
+      byPay[m] = (byPay[m] || 0) + (Number(o.total) || 0);
+      (o.items || []).forEach((it) => {
         if (!itemTally[it.name]) itemTally[it.name] = { qty: 0, rev: 0 };
         itemTally[it.name].qty += it.qty;
         itemTally[it.name].rev += it.qty * it.unitPrice;
@@ -696,7 +1093,7 @@
 
     document.getElementById("salesStatsGrid").innerHTML = `
       <div class="stat-card"><div class="stat-label">Total Sales (${escapeHtml(targetDate)})</div><div class="stat-value">${formatPHP(gross)}</div></div>
-      <div class="stat-card"><div class="stat-label">Orders Count</div><div class="stat-value">${dayOrders.length}</div></div>
+      <div class="stat-card"><div class="stat-label">Verified Orders</div><div class="stat-value">${dayOrders.length}</div></div>
       <div class="stat-card"><div class="stat-label">Cash</div><div class="stat-value">${formatPHP(byPay["Cash"] || 0)}</div></div>
       <div class="stat-card"><div class="stat-label">GCash</div><div class="stat-value">${formatPHP(byPay["GCash"] || 0)}</div></div>
       <div class="stat-card"><div class="stat-label">Maya / Bank</div><div class="stat-value">${formatPHP((byPay["Maya"] || 0) + (byPay["Bank / Card"] || 0))}</div></div>
@@ -709,20 +1106,21 @@
       ? topItems.map(([name, st]) => `<tr><td><strong>${escapeHtml(name)}</strong></td><td>${st.qty}</td><td>${formatPHP(st.rev)}</td></tr>`).join("")
       : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">No sales recorded for this date yet.</td></tr>`;
 
-    const allForDate = orders.filter((o) => o.dateStr === targetDate);
+    const allForDate = orders.filter((o) => o.dateStr === targetDate && o.status !== "pending_verification");
     document.getElementById("transactionsBody").innerHTML = allForDate.length
       ? allForDate.map((o) => {
           const t = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-          const summary = o.items.map((i) => `${i.qty}x ${i.name}`).join(", ");
-          const voided = o.status === "voided";
+          const summary = (o.items || []).map((i) => `${i.qty}x ${i.name}`).join(", ");
+          const voided = o.status === "voided" || o.status === "declined";
+          const srcTag = o.source === "qr" ? "📲 " : "";
           return `<tr style="${voided ? "opacity:0.45;text-decoration:line-through;" : ""}">
-            <td>#${o.orderNumber} • ${t}</td>
-            <td><strong>${escapeHtml(o.customerName)}</strong><div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(o.orderType)}</div></td>
+            <td>#${o.orderNumber || "-"} • ${t}</td>
+            <td><strong>${srcTag}${escapeHtml(o.customerName)}</strong><div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(o.orderType)}</div></td>
             <td>${escapeHtml(summary)}</td>
             <td>${escapeHtml(o.paymentMethod)}${o.paymentRef ? ` (${escapeHtml(o.paymentRef)})` : ""}</td>
             <td><strong>${formatPHP(o.total)}</strong></td>
             <td>
-              ${voided ? "Voided" : `<button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--red);" data-void="${o.id}">Void</button>`}
+              ${voided ? escapeHtml(o.status) : `<button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--red);" data-void="${o.id}">Void</button>`}
             </td>
           </tr>`;
         }).join("")
@@ -732,9 +1130,10 @@
       btn.addEventListener("click", () => {
         const ord = orders.find((x) => x.id === btn.dataset.void);
         if (!ord) return;
-        if (confirm(`Void order #${ord.orderNumber} for ${ord.customerName} (${formatPHP(ord.total)})?`)) {
+        if (confirm(`Void order #${ord.orderNumber || ""} for ${ord.customerName} (${formatPHP(ord.total)})?`)) {
           ord.status = "voided";
           saveOrders();
+          if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
           renderSales();
         }
       });
@@ -742,19 +1141,20 @@
   }
 
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
-    if (orders.length === 0) {
+    const valid = orders.filter((o) => o.status !== "pending_verification");
+    if (valid.length === 0) {
       alert("No sales transactions to export yet.");
       return;
     }
     const rows = [
-      ["Date", "Time", "Order #", "Customer Name", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Discount", "Total", "Items"]
+      ["Date", "Time", "Order #", "Source", "Customer Name", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Discount", "Total", "Items"]
     ];
-    orders.forEach((o) => {
+    valid.forEach((o) => {
       const t = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      const itemsStr = o.items.map((i) => `${i.qty}x ${i.name}${i.mods && i.mods.length ? " (" + i.mods.join("/") + ")" : ""}`).join("; ");
+      const itemsStr = (o.items || []).map((i) => `${i.qty}x ${i.name}${i.mods && i.mods.length ? " (" + i.mods.join("/") + ")" : ""}`).join("; ");
       rows.push([
-        o.dateStr, t, o.orderNumber, o.customerName, o.orderType, o.status,
-        o.paymentMethod, o.paymentRef || "", o.subtotal, o.discount, o.total, itemsStr
+        o.dateStr, t, o.orderNumber || "", o.source || "pos", o.customerName, o.orderType, o.status,
+        o.paymentMethod, o.paymentRef || "", o.subtotal || o.total, o.discount || 0, o.total, itemsStr
       ]);
     });
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -767,7 +1167,86 @@
     URL.revokeObjectURL(url);
   });
 
-  // Menu Manager & QR Code Generator
+  // Phase 2: GCash / QR Ph & Standee PIN Settings Form
+  let pendingQrDataUrl = storeConfig.ewalletQrDataUrl || "";
+
+  function populateQrSettingsForm() {
+    document.getElementById("ewalletLabelInput").value = storeConfig.ewalletLabel || "GCash / QR Ph";
+    document.getElementById("ewalletNameInput").value = storeConfig.ewalletAccountName || "Tambayan Cafe";
+    document.getElementById("ewalletNumberInput").value = storeConfig.ewalletNumber || "";
+    document.getElementById("requirePinCheckbox").checked = Boolean(storeConfig.requirePin);
+    pendingQrDataUrl = storeConfig.ewalletQrDataUrl || "";
+    renderEwalletQrPreview();
+  }
+
+  function renderEwalletQrPreview() {
+    const wrap = document.getElementById("ewalletQrPreviewWrap");
+    const img = document.getElementById("ewalletQrPreviewImg");
+    const clr = document.getElementById("clearEwalletQrBtn");
+    if (pendingQrDataUrl) {
+      img.src = pendingQrDataUrl;
+      wrap.style.display = "block";
+      clr.style.display = "inline-block";
+    } else {
+      wrap.style.display = "none";
+      clr.style.display = "none";
+    }
+  }
+
+  document.getElementById("ewalletQrFileInput").addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      pendingQrDataUrl = await Cloud.compressImageFile(file, 560, 0.78);
+      renderEwalletQrPreview();
+    } catch (err) {
+      alert("Could not process image: " + err.message);
+    }
+  });
+
+  document.getElementById("clearEwalletQrBtn").addEventListener("click", () => {
+    pendingQrDataUrl = "";
+    document.getElementById("ewalletQrFileInput").value = "";
+    renderEwalletQrPreview();
+  });
+
+  document.getElementById("saveQrSettingsBtn").addEventListener("click", async () => {
+    const patch = {
+      ewalletLabel: document.getElementById("ewalletLabelInput").value.trim() || "GCash / QR Ph",
+      ewalletAccountName: document.getElementById("ewalletNameInput").value.trim() || "Tambayan Cafe",
+      ewalletNumber: document.getElementById("ewalletNumberInput").value.trim(),
+      ewalletQrDataUrl: pendingQrDataUrl,
+      requirePin: document.getElementById("requirePinCheckbox").checked
+    };
+    const pinCode = document.getElementById("standeePinInput").value.trim();
+    if (patch.requirePin && !pinCode) {
+      alert("Please enter a Standee Code (e.g. 25) when Anti-Prank PIN is enabled.");
+      return;
+    }
+
+    storeConfig = Object.assign({}, storeConfig, patch);
+    saveLocalStoreConfig();
+
+    const btn = document.getElementById("saveQrSettingsBtn");
+    btn.disabled = true;
+    btn.textContent = "Saving...";
+    try {
+      if (Cloud.isConfigured && staffUser) {
+        await Cloud.updateStoreConfig(patch);
+        if (pinCode) await Cloud.setStandeePin(pinCode);
+        alert("Saved & synced live to Customer QR Menu!");
+      } else {
+        alert("Saved locally! Once Firebase is connected, these GCash & QR settings will sync live to customers' phones.");
+      }
+    } catch (err) {
+      alert("Saved locally, but cloud sync failed: " + err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "💾 Save QR Settings";
+    }
+  });
+
+  // Menu Manager & QR Standee Generator
   const qrUrlInput = document.getElementById("qrUrlInput");
   const savedQrUrl = localStorage.getItem(STORAGE_KEYS.QR_URL);
   const defaultQrUrl = location.protocol.startsWith("http")
@@ -785,6 +1264,10 @@
   document.getElementById("printQrCardBtn").addEventListener("click", () => {
     const url = qrUrlInput.value.trim() || defaultQrUrl;
     const svg = window.generateTambayanQRSVG(url, 300);
+    const pinCode = document.getElementById("standeePinInput").value.trim();
+    const showPinLine = storeConfig.requirePin && pinCode
+      ? `<div style="margin-top:12px;display:inline-block;background:#faf6f0;border:1.5px solid #2C1A12;border-radius:10px;padding:6px 16px;font-family:sans-serif;font-size:15px;">Order Code: <strong>${escapeHtml(pinCode)}</strong></div>`
+      : "";
     const area = document.getElementById("printableArea");
     area.innerHTML = `
       <div style="border:4px solid #2C1A12;border-radius:24px;padding:36px 44px;text-align:center;max-width:440px;font-family:Georgia,serif;">
@@ -792,8 +1275,9 @@
         <div style="font-size:34px;font-weight:bold;color:#2C1A12;margin:6px 0 4px;">TAMBAYAN CAFE</div>
         <div style="font-size:14px;color:#6f5b4e;margin-bottom:20px;font-family:sans-serif;">Coffee • Matcha • Wings • Silogs • Bites</div>
         <div style="display:inline-block;padding:12px;border:2px solid #e2d5c4;border-radius:16px;">${svg}</div>
-        <div style="font-size:20px;font-weight:bold;color:#2C1A12;margin-top:18px;font-family:sans-serif;">SCAN TO VIEW OUR MENU</div>
-        <div style="font-size:12px;color:#6f5b4e;margin-top:6px;font-family:sans-serif;word-break:break-all;">${escapeHtml(url)}</div>
+        <div style="font-size:20px;font-weight:bold;color:#2C1A12;margin-top:18px;font-family:sans-serif;">SCAN TO VIEW MENU &amp; ORDER</div>
+        ${showPinLine}
+        <div style="font-size:12px;color:#6f5b4e;margin-top:8px;font-family:sans-serif;word-break:break-all;">${escapeHtml(url)}</div>
       </div>
     `;
     window.print();
@@ -828,7 +1312,7 @@
         const item = menuItems.find((x) => x.id === btn.dataset.toggle);
         if (!item) return;
         item.available = !item.available;
-        saveMenu();
+        saveMenu(true);
         renderMenuManager();
         renderMenuGrid();
       });
@@ -917,7 +1401,7 @@
       });
     }
 
-    saveMenu();
+    saveMenu(true);
     document.getElementById("editItemModal").classList.remove("open");
     renderMenuManager();
     renderMenuGrid();
@@ -929,7 +1413,7 @@
     if (!existing) return;
     if (confirm(`Delete "${existing.name}" from the menu?`)) {
       menuItems = menuItems.filter((m) => m.id !== id);
-      saveMenu();
+      saveMenu(true);
       document.getElementById("editItemModal").classList.remove("open");
       renderMenuManager();
       renderMenuGrid();
@@ -939,7 +1423,7 @@
   document.getElementById("resetMenuBtn").addEventListener("click", () => {
     if (confirm("Reset menu back to the original Tambayan Cafe printed menu items and prices?")) {
       menuItems = JSON.parse(JSON.stringify(window.TAMBAYAN_DEFAULT_MENU));
-      saveMenu();
+      saveMenu(true);
       renderMenuManager();
       renderMenuGrid();
     }
@@ -949,5 +1433,7 @@
   renderCategories();
   renderMenuGrid();
   renderCart();
-  updateActiveBadge();
+  updateActiveBadgeAndBanner();
+  renderQrTogglePill();
+  initCloudIntegration();
 })();
