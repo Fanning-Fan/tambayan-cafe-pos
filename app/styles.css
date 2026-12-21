@@ -386,10 +386,10 @@ input, textarea, select {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 10px;
   align-content: start;
-  padding-bottom: 28px;
+  padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
 }
 
 .item-card {
@@ -465,12 +465,12 @@ input, textarea, select {
 }
 
 .ticket-header {
-  padding: 12px 14px;
+  padding: 10px 12px;
   border-bottom: 1.5px solid var(--border);
   background: #fdfbf8;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .customer-row {
@@ -617,11 +617,11 @@ input, textarea, select {
 
 .ticket-footer {
   border-top: 1.5px solid var(--border);
-  padding: 12px 14px 58px;
+  padding: 10px 12px calc(74px + env(safe-area-inset-bottom, 0px));
   background: #fdfbf8;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .discount-row {
@@ -700,7 +700,7 @@ input, textarea, select {
   flex: 1;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 16px 20px 72px;
+  padding: 16px 20px calc(92px + env(safe-area-inset-bottom, 0px));
 }
 
 .section-header {
@@ -909,7 +909,7 @@ th {
   margin: 8px 0 10px;
 }
 
-/* Modals */
+/* Modals — padded above bottom-right Netlify badge */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -917,7 +917,7 @@ th {
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: 16px 16px calc(76px + env(safe-area-inset-bottom, 0px));
   z-index: 100;
 }
 
@@ -930,7 +930,7 @@ th {
   border-radius: 18px;
   width: 100%;
   max-width: 500px;
-  max-height: 90vh;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;

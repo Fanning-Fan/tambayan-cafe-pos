@@ -5,6 +5,20 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function storeExists() {
+      return exists(/databases/$(database)/documents/config/store);
+    }
+
+    function isOrderingOpen() {
+      return !storeExists() || get(/databases/$(database)/documents/config/store).data.qrOrderingOpen != false;
+    }
+
+    function isPinValid() {
+      return !storeExists()
+        || get(/databases/$(database)/documents/config/store).data.requirePin != true
+        || request.resource.data.standeePin == get(/databases/$(database)/documents/config/pin).data.code;
+    }
+
     // Public store settings (QR ordering OPEN/CLOSED, GCash QR & number, Standee PIN toggle)
     match /config/store {
       allow get: if true;
@@ -30,7 +44,8 @@ service cloud.firestore {
       allow get: if true;
       allow list: if isStaff();
       allow create: if isStaff() || (
-        get(/databases/$(database)/documents/config/store).data.qrOrderingOpen == true
+        isOrderingOpen()
+        && isPinValid()
         && request.resource.data.status == "pending_verification"
         && request.resource.data.source == "qr"
         && request.resource.data.customerName is string
@@ -39,10 +54,6 @@ service cloud.firestore {
         && request.resource.data.items is list
         && request.resource.data.items.size() > 0
         && request.resource.data.items.size() <= 50
-        && (
-          get(/databases/$(database)/documents/config/store).data.requirePin != true
-          || request.resource.data.standeePin == get(/databases/$(database)/documents/config/pin).data.code
-        )
       );
       allow update, delete: if isStaff();
     }

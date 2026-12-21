@@ -29,7 +29,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       background: var(--cream);
       color: var(--text);
-      padding-bottom: 138px;
+      padding-bottom: calc(168px + env(safe-area-inset-bottom, 0px));
     }
     button, input, select, textarea {
       font-family: inherit;
@@ -251,10 +251,10 @@
       background: var(--caramel);
       color: #fff;
     }
-    /* Floating Cart Bar (offset above Netlify free-tier badge) */
+    /* Floating Cart Bar — positioned cleanly above bottom-right Netlify badge */
     .wish-bar {
       position: fixed;
-      bottom: 56px;
+      bottom: calc(76px + env(safe-area-inset-bottom, 0px));
       left: 14px;
       right: 14px;
       max-width: 652px;
@@ -273,7 +273,7 @@
     .wish-bar.visible {
       display: flex;
     }
-    /* Bottom Sheets & Modals */
+    /* Floating Modal Cards — lifted completely above bottom-right Netlify badge */
     .sheet-backdrop {
       position: fixed;
       inset: 0;
@@ -281,6 +281,7 @@
       display: none;
       align-items: flex-end;
       justify-content: center;
+      padding: 14px 10px calc(76px + env(safe-area-inset-bottom, 0px));
       z-index: 60;
     }
     .sheet-backdrop.open {
@@ -289,12 +290,13 @@
     .sheet-box {
       background: #fff;
       width: 100%;
-      max-width: 680px;
-      border-radius: 20px 20px 0 0;
-      max-height: 90vh;
+      max-width: 640px;
+      border-radius: 20px;
+      max-height: 100%;
       display: flex;
       flex-direction: column;
       overflow: hidden;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32);
     }
     .sheet-head {
       padding: 15px 18px;
@@ -321,7 +323,7 @@
       -webkit-overflow-scrolling: touch;
     }
     .sheet-foot {
-      padding: 13px 18px 58px;
+      padding: 13px 18px;
       border-top: 1px solid var(--border);
       background: #fdfbf8;
       flex-shrink: 0;

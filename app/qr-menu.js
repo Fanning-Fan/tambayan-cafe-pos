@@ -2,8 +2,17 @@
 
 (function () {
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!refreshing) {
+        refreshing = true;
+        window.location.reload();
+      }
+    });
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
+      navigator.serviceWorker.register("./sw.js").then((reg) => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
     });
   }
 
@@ -24,7 +33,7 @@
 
   let items = loadFallbackMenu();
   let storeConfig = {
-    qrOrderingOpen: false,
+    qrOrderingOpen: true,
     requirePin: false,
     ewalletLabel: "GCash / QR Ph",
     ewalletAccountName: "Tambayan Cafe",
@@ -112,6 +121,13 @@
     Cloud.listenStoreConfig((cfg) => {
       if (cfg) {
         storeConfig = Object.assign({}, storeConfig, cfg);
+        // Auto-select Cash when no GCash details are configured yet, otherwise GCash
+        const hasEwallet = Boolean(storeConfig.ewalletNumber || storeConfig.ewalletQrDataUrl);
+        selectCustomerPayMethod(hasEwallet ? "GCash" : "Cash");
+      } else {
+        // Before staff unlock POS for the first time, allow ordering right away (Cash default)
+        storeConfig.qrOrderingOpen = true;
+        selectCustomerPayMethod("Cash");
       }
       updateOrderingModeUI();
     });
@@ -496,15 +512,17 @@
     });
   });
 
-  document.querySelectorAll("button[data-cpay]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      custPayMethod = btn.dataset.cpay;
-      document.querySelectorAll("button[data-cpay]").forEach((b) => {
-        b.classList.toggle("selected", b.dataset.cpay === custPayMethod);
-      });
-      document.getElementById("gcashPayBox").style.display = custPayMethod === "GCash" ? "block" : "none";
-      document.getElementById("cashPayBox").style.display = custPayMethod === "Cash" ? "block" : "none";
+  function selectCustomerPayMethod(method) {
+    custPayMethod = method;
+    document.querySelectorAll("button[data-cpay]").forEach((b) => {
+      b.classList.toggle("selected", b.dataset.cpay === custPayMethod);
     });
+    document.getElementById("gcashPayBox").style.display = custPayMethod === "GCash" ? "block" : "none";
+    document.getElementById("cashPayBox").style.display = custPayMethod === "Cash" ? "block" : "none";
+  }
+
+  document.querySelectorAll("button[data-cpay]").forEach((btn) => {
+    btn.addEventListener("click", () => selectCustomerPayMethod(btn.dataset.cpay));
   });
 
   // Submit QR Self-Order
