@@ -1,4 +1,4 @@
-const CACHE_NAME = "tambayan-pos-v1";
+const CACHE_NAME = "tambayan-pos-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -26,20 +26,42 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// Fast network-first (2.5s timeout) with automatic offline cache fallback
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const fetchPromise = fetch(event.request)
+    new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          caches.match(event.request).then((cached) => {
+            if (cached && !settled) {
+              settled = true;
+              resolve(cached);
+            }
+          });
+        }
+      }, 2500);
+
+      fetch(event.request)
         .then((networkRes) => {
+          clearTimeout(timer);
           if (networkRes && networkRes.status === 200 && networkRes.type === "basic") {
             const copy = networkRes.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
           }
-          return networkRes;
+          if (!settled) {
+            settled = true;
+            resolve(networkRes);
+          }
         })
-        .catch(() => cached);
-      return cached || fetchPromise;
+        .catch(() => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            resolve(caches.match(event.request));
+          }
+        });
     })
   );
 });
