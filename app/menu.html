@@ -29,7 +29,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
       background: var(--cream);
       color: var(--text);
-      padding-bottom: calc(168px + env(safe-area-inset-bottom, 0px));
+      padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
     }
     button, input, select, textarea {
       font-family: inherit;
@@ -251,10 +251,10 @@
       background: var(--caramel);
       color: #fff;
     }
-    /* Floating Cart Bar — positioned cleanly above bottom-right Netlify badge */
+    /* Floating Cart Bar */
     .wish-bar {
       position: fixed;
-      bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+      bottom: calc(16px + env(safe-area-inset-bottom, 0px));
       left: 14px;
       right: 14px;
       max-width: 652px;
@@ -273,7 +273,7 @@
     .wish-bar.visible {
       display: flex;
     }
-    /* Floating Modal Cards — lifted completely above bottom-right Netlify badge */
+    /* Bottom Sheets & Modals */
     .sheet-backdrop {
       position: fixed;
       inset: 0;
@@ -281,7 +281,6 @@
       display: none;
       align-items: flex-end;
       justify-content: center;
-      padding: 14px 10px calc(76px + env(safe-area-inset-bottom, 0px));
       z-index: 60;
     }
     .sheet-backdrop.open {
@@ -290,13 +289,12 @@
     .sheet-box {
       background: #fff;
       width: 100%;
-      max-width: 640px;
-      border-radius: 20px;
-      max-height: 100%;
+      max-width: 680px;
+      border-radius: 20px 20px 0 0;
+      max-height: 90vh;
       display: flex;
       flex-direction: column;
       overflow: hidden;
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32);
     }
     .sheet-head {
       padding: 15px 18px;
@@ -323,7 +321,7 @@
       -webkit-overflow-scrolling: touch;
     }
     .sheet-foot {
-      padding: 13px 18px;
+      padding: 13px 18px calc(16px + env(safe-area-inset-bottom, 0px));
       border-top: 1px solid var(--border);
       background: #fdfbf8;
       flex-shrink: 0;
@@ -583,11 +581,6 @@
               <button type="button" class="seg-btn selected" data-ctype="Dine-In">🍽️ Dine-In</button>
               <button type="button" class="seg-btn" data-ctype="Takeout">🛍️ Takeout</button>
             </div>
-          </div>
-
-          <div id="spotNoteWrap">
-            <label class="field-label">Where are you seated? (Optional — we deliver to you!)</label>
-            <input type="text" id="custSpotInput" class="field-input" placeholder="e.g. Near window / Outside / Table 2" />
           </div>
 
           <div id="standeePinWrap" style="display:none;">

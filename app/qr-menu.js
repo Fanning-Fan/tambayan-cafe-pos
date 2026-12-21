@@ -508,7 +508,6 @@
       document.querySelectorAll("button[data-ctype]").forEach((b) => {
         b.classList.toggle("selected", b.dataset.ctype === custOrderType);
       });
-      document.getElementById("spotNoteWrap").style.display = custOrderType === "Dine-In" ? "block" : "none";
     });
   });
 
@@ -551,7 +550,6 @@
     }
 
     const total = cart.reduce((s, c) => s + c.qty * c.unitPrice, 0);
-    const spotNote = custOrderType === "Dine-In" ? document.getElementById("custSpotInput").value.trim() : "";
 
     const btn = document.getElementById("submitQrOrderBtn");
     btn.disabled = true;
@@ -561,7 +559,6 @@
       const payload = {
         customerName,
         orderType: custOrderType,
-        spotNote,
         items: cart.map((c) => ({
           itemId: c.itemId,
           name: c.name,
