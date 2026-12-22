@@ -36,6 +36,11 @@ service cloud.firestore {
       allow read, write: if isStaff();
     }
 
+    // Staff-only Google Sheets Live Sync configuration (Sheet link + Apps Script Web App URL)
+    match /config/sheets {
+      allow read, write: if isStaff();
+    }
+
     // Orders:
     // - Customers can CREATE a pending_verification order when QR ordering is OPEN
     // - Customers can GET/listen to their own order by its unguessable ID (cannot LIST all orders)

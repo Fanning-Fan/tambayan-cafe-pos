@@ -200,11 +200,15 @@
         <div class="section-header">
           <div>
             <h2>Sales Summary &amp; History</h2>
-            <div style="font-size:13px;color:var(--text-muted);">Includes both counter POS orders and verified QR phone orders. Export CSV anytime.</div>
+            <div style="font-size:13px;color:var(--text-muted);">Includes counter POS &amp; verified QR phone orders. Auto-syncs to Google Sheets whenever Wi-Fi is available.</div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span class="pill preparing" id="sheetsSyncBadge" style="font-size:12px;">🟡 Connect Google Sheet</span>
             <input type="date" id="salesDateFilter" class="customer-input" style="width:auto;padding:8px 12px;" />
-            <button class="btn-secondary" id="exportCsvBtn">⬇️ Export CSV</button>
+            <button class="btn-primary" id="openGoogleSheetBtn" style="padding:8px 14px;font-size:13.5px;">📗 Open Live Google Sheet ↗</button>
+            <button class="btn-secondary" id="syncSheetsNowBtn" title="Force-sync all orders to Google Sheets now" style="padding:8px 12px;font-size:13px;">🔄 Sync</button>
+            <button class="btn-secondary" id="openSheetsSetupBtn" title="Google Sheets Sync Settings" style="padding:8px 12px;font-size:13px;">⚙️</button>
+            <button class="btn-secondary" id="exportCsvBtn" style="padding:8px 12px;font-size:13px;">⬇️ Export CSV</button>
           </div>
         </div>
 
@@ -461,6 +465,38 @@
       <div class="modal-foot">
         <button class="btn-secondary" id="deleteItemBtn" style="color:var(--red);border-color:var(--red);display:none;">Delete</button>
         <button class="btn-primary" id="saveItemBtn">Save Item</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GOOGLE SHEETS LIVE SYNC SETUP MODAL -->
+  <div class="modal-backdrop" id="sheetsSetupModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>📗 Live Google Sheets Auto-Sync</h3>
+        <button class="modal-close" id="closeSheetsSetupModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div style="background:var(--cream);border:1.5px solid var(--border);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--text-muted);line-height:1.45;">
+          Orders, edits, and voids sync automatically to 3 formatted tabs (<strong>Daily Summary</strong>, <strong>Transactions</strong>, and <strong>Best Sellers</strong>) whenever the tablet has a Wi-Fi signal. Offline orders queue locally and upload as soon as Wi-Fi returns.
+        </div>
+        <div>
+          <label class="mod-group-title" style="display:block;">Google Sheet Link (Opened by "Open Live Google Sheet")</label>
+          <input type="url" id="sheetsDocUrlInput" class="customer-input" style="width:100%;" placeholder="https://docs.google.com/spreadsheets/d/.../edit" />
+        </div>
+        <div>
+          <label class="mod-group-title" style="display:block;">Apps Script Web App Sync URL (Ends in /exec)</label>
+          <input type="url" id="sheetsWebhookUrlInput" class="customer-input" style="width:100%;" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+        <div>
+          <label class="mod-group-title" style="display:block;">Optional Sync Secret (Leave blank unless set in Apps Script)</label>
+          <input type="text" id="sheetsSecretInput" class="customer-input" style="width:100%;" placeholder="Optional secret key" />
+        </div>
+        <div id="sheetsModalStatus" style="display:none;font-size:13px;font-weight:700;padding:8px 12px;border-radius:10px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn-secondary" id="cancelSheetsSetupBtn">Cancel</button>
+        <button class="btn-primary" id="saveSheetsConfigBtn">💾 Save &amp; Sync All Orders</button>
       </div>
     </div>
   </div>

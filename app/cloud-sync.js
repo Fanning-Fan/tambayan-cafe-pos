@@ -200,6 +200,23 @@
       await db.collection("config").doc("pin").set({ code: String(code || "").trim() });
     },
 
+    // Staff-only Google Sheets sync config (stored privately in Firestore config/sheets)
+    listenSheetsConfig(cb) {
+      if (!db) return () => {};
+      return db.collection("config").doc("sheets").onSnapshot(
+        (snap) => cb(snap.exists ? snap.data() : null),
+        () => {}
+      );
+    },
+
+    async saveSheetsConfig(cfgObj) {
+      if (!db) return;
+      await db.collection("config").doc("sheets").set(
+        Object.assign({}, cfgObj, { updatedAt: new Date().toISOString() }),
+        { merge: true }
+      );
+    },
+
     listenMenu(cb) {
       if (!db) return () => {};
       return db.collection("config").doc("menu").onSnapshot(
