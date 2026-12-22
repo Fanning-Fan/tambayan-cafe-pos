@@ -9,8 +9,14 @@
     QR_URL: "tambayan_qr_url_v1",
     STORE_CFG: "tambayan_store_cfg_v1",
     SHEETS_CFG: "tambayan_sheets_cfg_v1",
-    SHEETS_SYNC_MAP: "tambayan_sheets_synced_v1"
+    SHEETS_SYNC_MAP: "tambayan_sheets_synced_v1",
+    SHEETS_META: "tambayan_sheets_meta_v1"
   };
+
+  const ROUTINE_HEARTBEAT_MS = 20 * 1000;       // Check every 20s for unsynced orders or recovered ISP signal
+  const ROUTINE_FULL_SYNC_MS = 10 * 60 * 1000;  // Full all-orders reconciliation every 10 min on stable Wi-Fi/data
+  const WAKE_FULL_SYNC_MS = 5 * 60 * 1000;      // Full reconciliation on iPad wake if >= 5 min since last full sync
+  const FETCH_TIMEOUT_MS = 25 * 1000;           // Prevent stalled Wi-Fi packets from ever wedging future syncs
 
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     let refreshing = false;
@@ -54,6 +60,8 @@
   let unsubSheets = null;
   let sheetsSyncInFlight = false;
   let sheetsSyncTimer = null;
+  let lastSheetsSyncFailed = false;
+  let sessionInitialFullSyncDone = false;
   let knownPendingIds = new Set();
   let initialCloudSyncDone = false;
   let editingQrOrder = null; // Set when cashier clicks "Take Cash / Edit" on an incoming QR order
@@ -125,6 +133,20 @@
 
   function saveSheetsSyncedMap(mapObj) {
     localStorage.setItem(STORAGE_KEYS.SHEETS_SYNC_MAP, JSON.stringify(mapObj || {}));
+  }
+
+  function loadSheetsSyncMeta() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SHEETS_META);
+      if (raw) return JSON.parse(raw) || {};
+    } catch (e) {}
+    return { lastSyncAt: "", lastFullSyncAt: 0 };
+  }
+
+  function saveSheetsSyncMeta(patch) {
+    const next = Object.assign({}, loadSheetsSyncMeta(), patch || {});
+    localStorage.setItem(STORAGE_KEYS.SHEETS_META, JSON.stringify(next));
+    return next;
   }
 
   function loadLocalStoreConfig() {
@@ -205,20 +227,77 @@
       txt.textContent = "Offline • Saving Locally";
     }
   }
-  window.addEventListener("online", () => {
+  function pushAllLocalOrdersToCloud() {
+    if (!navigator.onLine || !Cloud.isConfigured || !staffUser || !Cloud.upsertOrder) return;
+    // Re-push recent verified/modified local orders so Firestore also catches up after offline periods
+    orders.slice(0, 60).forEach((ord) => {
+      if (ord && ord.id && ord.status !== "pending_verification") {
+        Cloud.upsertOrder(ord).catch(() => {});
+      }
+    });
+  }
+
+  function handleNetworkRecovered() {
     updateClockAndNet();
-    scheduleSheetsSync(false);
-  });
+    updateSheetsSyncUI();
+    // Wait 2.5s for Wi-Fi DHCP / Mobile Data handshake to stabilize, then reconcile all data
+    setTimeout(() => {
+      if (navigator.onLine) {
+        pushAllLocalOrdersToCloud();
+        if (sheetsConfig.webhookUrl) syncOrdersToGoogleSheet(true);
+      }
+    }, 2500);
+    // Second safety pass at 10s in case router internet took a few extra seconds after Wi-Fi link-up
+    setTimeout(() => {
+      if (navigator.onLine && sheetsConfig.webhookUrl && (lastSheetsSyncFailed || getUnsyncedOrders(false).length > 0)) {
+        syncOrdersToGoogleSheet(true);
+      }
+    }, 10000);
+  }
+
+  function runRoutineAutoSyncTick(isWakeEvent) {
+    if (!navigator.onLine || !sheetsConfig.webhookUrl || sheetsSyncInFlight) return;
+    const syncable = getSyncableOrders();
+    if (syncable.length === 0) return;
+
+    const meta = loadSheetsSyncMeta();
+    const elapsedSinceFull = Date.now() - (Number(meta.lastFullSyncAt) || 0);
+    const fullThreshold = isWakeEvent ? WAKE_FULL_SYNC_MS : ROUTINE_FULL_SYNC_MS;
+
+    // 1. Full all-orders sweep on initial session connect or every 10 min (5 min on screen wake)
+    if (!sessionInitialFullSyncDone || elapsedSinceFull >= fullThreshold) {
+      pushAllLocalOrdersToCloud();
+      syncOrdersToGoogleSheet(true);
+      return;
+    }
+
+    // 2. Otherwise immediately flush any queued/edited orders or recover from a flaky Wi-Fi drop
+    if (lastSheetsSyncFailed || getUnsyncedOrders(false).length > 0) {
+      syncOrdersToGoogleSheet(false);
+    }
+  }
+
+  window.addEventListener("online", handleNetworkRecovered);
   window.addEventListener("offline", () => {
     updateClockAndNet();
     updateSheetsSyncUI();
   });
-  setInterval(updateClockAndNet, 15000);
-  setInterval(() => {
-    if (navigator.onLine && sheetsConfig.webhookUrl && getUnsyncedOrders(false).length > 0) {
-      syncOrdersToGoogleSheet(false);
+  if (navigator.connection && typeof navigator.connection.addEventListener === "function") {
+    navigator.connection.addEventListener("change", () => {
+      if (navigator.onLine) handleNetworkRecovered();
+    });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      updateClockAndNet();
+      runRoutineAutoSyncTick(true);
     }
-  }, 30000);
+  });
+  window.addEventListener("focus", () => runRoutineAutoSyncTick(true));
+  window.addEventListener("pageshow", () => runRoutineAutoSyncTick(true));
+
+  setInterval(updateClockAndNet, 15000);
+  setInterval(() => runRoutineAutoSyncTick(false), ROUTINE_HEARTBEAT_MS);
   updateClockAndNet();
 
   // Phase 2: Staff PIN Auth & Real-Time Listeners
@@ -323,8 +402,8 @@
         });
         saveLocalSheetsConfig();
         updateSheetsSyncUI();
-        if (sheetsConfig.webhookUrl && sheetsConfig.webhookUrl !== prevWebhook) {
-          scheduleSheetsSync(false);
+        if (sheetsConfig.webhookUrl && (sheetsConfig.webhookUrl !== prevWebhook || !sessionInitialFullSyncDone)) {
+          scheduleSheetsSync(true);
         }
       });
     }
@@ -420,7 +499,10 @@
     document.querySelectorAll(".view-panel").forEach((p) => p.classList.remove("active"));
     document.getElementById("tab-" + tabName).classList.add("active");
     if (tabName === "orders") renderOrders();
-    if (tabName === "sales") renderSales();
+    if (tabName === "sales") {
+      renderSales();
+      runRoutineAutoSyncTick(true);
+    }
     if (tabName === "menu-qr") {
       renderMenuManager();
       renderQrPreview();
@@ -1563,27 +1645,35 @@
       return;
     }
     if (sheetsSyncInFlight) {
-      badge.textContent = "🔄 Syncing to Sheets...";
+      badge.textContent = "🔄 Auto-Syncing...";
       badge.className = "pill preparing";
       return;
     }
     const pending = getUnsyncedOrders(false);
-    if (customError) {
-      badge.textContent = `🟡 Retry queued (${pending.length})`;
+    if (customError || lastSheetsSyncFailed) {
+      badge.textContent = pending.length > 0
+        ? `🟡 Waiting for stable signal (${pending.length})`
+        : "🟡 Waiting for stable signal";
       badge.className = "pill preparing";
       return;
     }
     if (pending.length > 0 && !navigator.onLine) {
-      badge.textContent = `🟡 ${pending.length} waiting for Wi-Fi`;
+      badge.textContent = `🟡 ${pending.length} queued (Offline)`;
       badge.className = "pill preparing";
       return;
     }
     if (pending.length > 0) {
-      badge.textContent = `🟡 ${pending.length} pending sync`;
+      badge.textContent = `🟡 ${pending.length} queued for sync`;
       badge.className = "pill preparing";
       return;
     }
-    badge.textContent = "🟢 Synced to Sheets";
+    const meta = loadSheetsSyncMeta();
+    if (meta.lastSyncAt) {
+      const tStr = new Date(meta.lastSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      badge.textContent = `🟢 Auto-Synced • ${tStr}`;
+    } else {
+      badge.textContent = "🟢 Auto-Synced to Sheets";
+    }
     badge.className = "pill ready";
   }
 
@@ -1591,27 +1681,36 @@
     updateSheetsSyncUI();
     if (!sheetsConfig.webhookUrl || !navigator.onLine) return;
     if (sheetsSyncTimer) clearTimeout(sheetsSyncTimer);
+    const runFull = Boolean(forceAll);
     sheetsSyncTimer = setTimeout(() => {
-      syncOrdersToGoogleSheet(Boolean(forceAll));
+      syncOrdersToGoogleSheet(runFull);
     }, 650);
   }
 
   async function syncOrdersToGoogleSheet(forceAll) {
     updateSheetsSyncUI();
     if (!sheetsConfig.webhookUrl) return { ok: false, error: "No Web App Sync URL configured." };
-    if (!navigator.onLine) return { ok: false, error: "Tablet is offline — orders are queued and will sync automatically when Wi-Fi returns." };
+    if (!navigator.onLine) return { ok: false, error: "Tablet is offline — orders are queued and will sync automatically when Wi-Fi or data returns." };
     if (sheetsSyncInFlight) return { ok: false, error: "Sync already in progress." };
 
-    const toSync = getUnsyncedOrders(Boolean(forceAll));
+    const isFullSweep = Boolean(forceAll);
+    const toSync = getUnsyncedOrders(isFullSweep);
     if (toSync.length === 0) {
+      if (isFullSweep) {
+        sessionInitialFullSyncDone = true;
+        saveSheetsSyncMeta({ lastFullSyncAt: Date.now() });
+      }
+      lastSheetsSyncFailed = false;
       updateSheetsSyncUI();
       return { ok: true, synced: 0 };
     }
 
     sheetsSyncInFlight = true;
     updateSheetsSyncUI();
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : null;
     try {
-      const res = await fetch(sheetsConfig.webhookUrl, {
+      const fetchOpts = {
         method: "POST",
         mode: "cors",
         redirect: "follow",
@@ -1620,7 +1719,11 @@
           syncSecret: sheetsConfig.syncSecret || "",
           orders: toSync
         })
-      });
+      };
+      if (controller) fetchOpts.signal = controller.signal;
+
+      const res = await fetch(sheetsConfig.webhookUrl, fetchOpts);
+      if (timeoutId) clearTimeout(timeoutId);
       const data = await res.json();
       if (!res.ok || !data || !data.ok) {
         throw new Error((data && data.error) || `HTTP ${res.status}`);
@@ -1630,13 +1733,24 @@
         syncedMap[o.id] = getOrderVersionStamp(o);
       });
       saveSheetsSyncedMap(syncedMap);
+
+      const metaPatch = { lastSyncAt: new Date().toISOString() };
+      if (isFullSweep) {
+        sessionInitialFullSyncDone = true;
+        metaPatch.lastFullSyncAt = Date.now();
+      }
+      saveSheetsSyncMeta(metaPatch);
+
+      lastSheetsSyncFailed = false;
       sheetsSyncInFlight = false;
       updateSheetsSyncUI();
       return data;
     } catch (err) {
+      if (timeoutId) clearTimeout(timeoutId);
+      lastSheetsSyncFailed = true;
       sheetsSyncInFlight = false;
       updateSheetsSyncUI(true);
-      return { ok: false, error: err && err.message ? err.message : String(err) };
+      return { ok: false, error: err && err.name === "AbortError" ? "Connection timed out — will auto-retry on stable signal." : (err && err.message ? err.message : String(err)) };
     }
   }
 
@@ -1656,6 +1770,7 @@
 
   document.getElementById("openGoogleSheetBtn").addEventListener("click", () => {
     if (sheetsConfig.sheetUrl) {
+      runRoutineAutoSyncTick(true);
       window.open(sheetsConfig.sheetUrl, "_blank", "noopener");
     } else {
       openSheetsSetupModal();
