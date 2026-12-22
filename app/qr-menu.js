@@ -400,11 +400,8 @@
   function updateCartBar() {
     const bar = document.getElementById("wishBar");
     const count = cart.reduce((s, c) => s + c.qty, 0);
-    const subtotal = cart.reduce((s, c) => s + c.qty * c.unitPrice, 0);
-    const takeoutFee = isLiveOrderingEnabled() && window.computeTakeoutBoxFee
-      ? window.computeTakeoutBoxFee(cart, custOrderType, items)
-      : 0;
-    const total = subtotal + takeoutFee;
+    const total = cart.reduce((s, c) => s + c.qty * c.unitPrice, 0);
+    const hasFood = cart.some((c) => window.itemNeedsTakeoutBox && window.itemNeedsTakeoutBox(c, items));
 
     const countEl = document.getElementById("wishCount");
     if (countEl) countEl.textContent = count;
@@ -413,14 +410,14 @@
     document.getElementById("submitQrOrderBtn").textContent = `🚀 Submit Order — ${formatPHP(total)}`;
 
     const feeRow = document.getElementById("sheetTakeoutFeeRow");
-    if (feeRow) feeRow.style.display = takeoutFee > 0 ? "block" : "none";
+    if (feeRow) feeRow.style.display = "none";
 
     const feeHint = document.getElementById("takeoutFeeHint");
     if (feeHint) {
       if (custOrderType === "Takeout") {
         feeHint.style.display = "block";
-        feeHint.textContent = takeoutFee > 0
-          ? "📦 +₱10 Takeout Box fee added for food items (₱0 on drinks)"
+        feeHint.textContent = hasFood
+          ? "📦 Note: Takeout boxes are ₱10/box for food items (added at the counter based on boxes used; ₱0 on drinks)"
           : "🥤 Drinks-only Takeout — no takeout box fee!";
       } else {
         feeHint.style.display = "none";
@@ -510,10 +507,7 @@
     }
 
     const subtotal = cart.reduce((s, c) => s + c.qty * c.unitPrice, 0);
-    const takeoutFee = window.computeTakeoutBoxFee
-      ? window.computeTakeoutBoxFee(cart, custOrderType, items)
-      : 0;
-    const total = subtotal + takeoutFee;
+    const total = subtotal;
 
     const btn = document.getElementById("submitQrOrderBtn");
     btn.disabled = true;
@@ -533,7 +527,8 @@
           qty: c.qty
         })),
         subtotal,
-        takeoutFee,
+        takeoutBoxes: 0,
+        takeoutFee: 0,
         discount: 0,
         total,
         paymentMethod: "Pay at Counter",
@@ -685,7 +680,7 @@
       <div style="background:var(--cream);border:1px solid var(--border);border-radius:12px;padding:12px 14px;">
         <div style="font-weight:800;font-size:13px;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Order Summary</div>
         ${itemsHtml}
-        ${o.takeoutFee > 0 ? `<div style="display:flex;justify-content:space-between;padding-top:8px;font-size:13px;color:var(--caramel-dark);font-weight:700;"><span>📦 Takeout Box</span><span>+${formatPHP(o.takeoutFee)}</span></div>` : ""}
+        ${o.takeoutFee > 0 ? `<div style="display:flex;justify-content:space-between;padding-top:8px;font-size:13px;color:var(--caramel-dark);font-weight:700;"><span>📦 Takeout Boxes (${o.takeoutBoxes || Math.round(o.takeoutFee / 10)} × ₱10)</span><span>+${formatPHP(o.takeoutFee)}</span></div>` : ""}
         ${o.discount > 0 ? `<div style="display:flex;justify-content:space-between;padding-top:8px;font-size:13px;color:var(--green);"><span>Discount</span><span>-${formatPHP(o.discount)}</span></div>` : ""}
         <div style="display:flex;justify-content:space-between;padding-top:10px;font-size:17px;font-weight:900;color:var(--espresso);">
           <span>Total (${escapeHtml(o.paymentMethod)})</span>

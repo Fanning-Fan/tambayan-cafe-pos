@@ -39,6 +39,8 @@
   let searchQuery = "";
   let orderType = "Dine-In";
   let cart = [];
+  let takeoutBoxes = 0;
+  let takeoutBoxesManual = false;
   let showCompletedOrders = false;
 
   // Phase 2 live QR state
@@ -445,9 +447,41 @@
     renderMenuGrid();
   });
 
-  // Order Type Toggle
+  // Order Type Toggle & Takeout Box Counter (₱10 per box used)
+  const BOX_UNIT_PRICE = window.TAMBAYAN_TAKEOUT_BOX_FEE || 10;
+
+  function cartHasFood() {
+    return cart.some((c) => (Number(c.qty) || 0) > 0 && window.itemNeedsTakeoutBox && window.itemNeedsTakeoutBox(c, menuItems));
+  }
+
+  function syncDefaultTakeoutBoxes() {
+    if (orderType !== "Takeout" || cart.length === 0) {
+      takeoutBoxes = 0;
+      takeoutBoxesManual = false;
+      return;
+    }
+    if (!takeoutBoxesManual) {
+      takeoutBoxes = cartHasFood() ? 1 : 0;
+    }
+  }
+
+  function setTakeoutBoxes(nextCount) {
+    takeoutBoxesManual = true;
+    takeoutBoxes = Math.max(0, Math.floor(Number(nextCount) || 0));
+    renderCart();
+    if (document.getElementById("checkoutModal").classList.contains("open")) {
+      refreshCheckoutTotalsAfterBoxChange();
+    }
+  }
+
   function setOrderTypeUI(typeVal) {
     orderType = typeVal;
+    if (orderType !== "Takeout") {
+      takeoutBoxes = 0;
+      takeoutBoxesManual = false;
+    } else {
+      syncDefaultTakeoutBoxes();
+    }
     document.querySelectorAll(".type-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.ordertype === typeVal);
     });
@@ -609,13 +643,15 @@
         qty
       });
     }
+    syncDefaultTakeoutBoxes();
     renderCart();
   }
 
   function calculateTotals() {
     const subtotal = cart.reduce((sum, c) => sum + c.unitPrice * c.qty, 0);
     const count = cart.reduce((sum, c) => sum + c.qty, 0);
-    const takeoutFee = window.computeTakeoutBoxFee ? window.computeTakeoutBoxFee(cart, orderType, menuItems) : 0;
+    const boxes = orderType === "Takeout" && cart.length > 0 ? takeoutBoxes : 0;
+    const takeoutFee = boxes * BOX_UNIT_PRICE;
     const discType = document.getElementById("discountSelect").value;
     let discount = 0;
     if (discType === "sc_pwd") discount = subtotal * 0.2;
@@ -624,7 +660,7 @@
       discount = Math.min(subtotal + takeoutFee, Math.max(0, Number(document.getElementById("customDiscountInput").value) || 0));
     }
     const grandTotal = Math.max(0, subtotal + takeoutFee - discount);
-    return { subtotal, count, takeoutFee, discount, discType, grandTotal };
+    return { subtotal, count, boxes, takeoutFee, discount, discType, grandTotal };
   }
 
   function renderCart() {
@@ -678,17 +714,27 @@
             const updated = prompt(`Special note for ${cart[idx].name}:`, cart[idx].note || "");
             if (updated !== null) cart[idx].note = updated.trim();
           }
+          syncDefaultTakeoutBoxes();
           renderCart();
         });
       });
     }
 
-    const { subtotal, count, takeoutFee, discount, grandTotal } = calculateTotals();
+    const { subtotal, count, boxes, takeoutFee, discount, grandTotal } = calculateTotals();
+    const regBoxRow = document.getElementById("registerTakeoutBoxRow");
+    if (orderType === "Takeout" && cart.length > 0) {
+      regBoxRow.style.display = "flex";
+      document.getElementById("regBoxCount").textContent = boxes;
+    } else {
+      regBoxRow.style.display = "none";
+    }
+
     document.getElementById("cartCountLabel").textContent = count;
     document.getElementById("subtotalLabel").textContent = formatPHP(subtotal);
     const takeoutLine = document.getElementById("takeoutFeeLine");
     if (takeoutFee > 0) {
       takeoutLine.style.display = "flex";
+      document.getElementById("takeoutBoxesSummary").textContent = `${boxes} × ₱${BOX_UNIT_PRICE}`;
       document.getElementById("takeoutFeeLabel").textContent = "+" + formatPHP(takeoutFee);
     } else {
       takeoutLine.style.display = "none";
@@ -713,9 +759,16 @@
     }
   }
 
+  document.getElementById("regBoxMinus").addEventListener("click", () => setTakeoutBoxes(takeoutBoxes - 1));
+  document.getElementById("regBoxPlus").addEventListener("click", () => setTakeoutBoxes(takeoutBoxes + 1));
+  document.getElementById("chkBoxMinus").addEventListener("click", () => setTakeoutBoxes(takeoutBoxes - 1));
+  document.getElementById("chkBoxPlus").addEventListener("click", () => setTakeoutBoxes(takeoutBoxes + 1));
+
   document.getElementById("cancelQrEditBtn").addEventListener("click", () => {
     editingQrOrder = null;
     cart = [];
+    takeoutBoxes = 0;
+    takeoutBoxesManual = false;
     document.getElementById("customerNameInput").value = "";
     document.getElementById("discountSelect").value = "none";
     document.getElementById("customDiscountRow").style.display = "none";
@@ -732,6 +785,8 @@
     if (cart.length === 0 && !editingQrOrder) return;
     editingQrOrder = null;
     cart = [];
+    takeoutBoxes = 0;
+    takeoutBoxesManual = false;
     document.getElementById("customerNameInput").value = "";
     document.getElementById("discountSelect").value = "none";
     document.getElementById("customDiscountRow").style.display = "none";
@@ -739,15 +794,42 @@
   });
 
   // Checkout Modal
+  function refreshCheckoutTotalsAfterBoxChange() {
+    const { boxes, takeoutFee, grandTotal } = calculateTotals();
+    const chkRow = document.getElementById("checkoutTakeoutBoxRow");
+    if (orderType === "Takeout") {
+      chkRow.style.display = "flex";
+      document.getElementById("chkBoxCount").textContent = boxes;
+      document.getElementById("chkBoxFeePreview").textContent = "+" + formatPHP(takeoutFee);
+    } else {
+      chkRow.style.display = "none";
+    }
+    document.getElementById("checkoutTotalDue").textContent = formatPHP(grandTotal);
+    buildQuickCashButtons(grandTotal);
+    document.getElementById("cashTenderedInput").value = Math.ceil(grandTotal);
+    updateChangeBanner();
+  }
+
   function openCheckoutModal(preferredMethod) {
     if (cart.length === 0) return;
-    const { grandTotal } = calculateTotals();
+    syncDefaultTakeoutBoxes();
+    renderCart();
+    const { boxes, takeoutFee, grandTotal } = calculateTotals();
     document.getElementById("checkoutModalHeading").textContent = editingQrOrder
       ? "Collect Counter Payment (QR Order)"
       : "Checkout Order";
     document.getElementById("checkoutCustomerInput").value = document.getElementById("customerNameInput").value.trim();
     document.getElementById("checkoutTotalDue").textContent = formatPHP(grandTotal);
     document.getElementById("payRefInput").value = "";
+
+    const chkRow = document.getElementById("checkoutTakeoutBoxRow");
+    if (orderType === "Takeout") {
+      chkRow.style.display = "flex";
+      document.getElementById("chkBoxCount").textContent = boxes;
+      document.getElementById("chkBoxFeePreview").textContent = "+" + formatPHP(takeoutFee);
+    } else {
+      chkRow.style.display = "none";
+    }
 
     selectPayMethod(preferredMethod || "Cash");
     buildQuickCashButtons(grandTotal);
@@ -821,6 +903,8 @@
     if (editingQrOrder && document.getElementById("tab-orders").classList.contains("active")) {
       editingQrOrder = null;
       cart = [];
+      takeoutBoxes = 0;
+      takeoutBoxesManual = false;
       document.getElementById("customerNameInput").value = "";
       renderCart();
     }
@@ -835,7 +919,7 @@
     const seqNum = editingQrOrder && editingQrOrder.orderNumber ? editingQrOrder.orderNumber : nextOrderNumber();
     const rawName = document.getElementById("checkoutCustomerInput").value.trim();
     const customerName = rawName || `Walk-in #${seqNum}`;
-    const { subtotal, takeoutFee, discount, discType, grandTotal } = calculateTotals();
+    const { subtotal, boxes, takeoutFee, discount, discType, grandTotal } = calculateTotals();
     const tendered = selectedPayMethod === "Cash" ? Number(document.getElementById("cashTenderedInput").value) || grandTotal : grandTotal;
     const change = selectedPayMethod === "Cash" ? Math.max(0, tendered - grandTotal) : 0;
 
@@ -847,6 +931,7 @@
         orderType,
         items: JSON.parse(JSON.stringify(cart)),
         subtotal,
+        takeoutBoxes: boxes,
         takeoutFee,
         discount,
         discountType: discType,
@@ -877,6 +962,7 @@
         orderType,
         items: JSON.parse(JSON.stringify(cart)),
         subtotal,
+        takeoutBoxes: boxes,
         takeoutFee,
         discount,
         discountType: discType,
@@ -898,6 +984,8 @@
     }
 
     cart = [];
+    takeoutBoxes = 0;
+    takeoutBoxesManual = false;
     document.getElementById("customerNameInput").value = "";
     document.getElementById("discountSelect").value = "none";
     document.getElementById("customDiscountRow").style.display = "none";
@@ -946,10 +1034,14 @@
         const minsAgo = Math.max(0, Math.floor((Date.now() - new Date(o.createdAt).getTime()) / 60000));
         const payLabel = `Total Payment Needed: ${formatPHP(o.total)}`;
 
+        const orderHasFood = (o.items || []).some((it) => window.itemNeedsTakeoutBox && window.itemNeedsTakeoutBox(it, menuItems));
+        const takeoutReminder = o.orderType === "Takeout" && orderHasFood
+          ? `<div style="font-size:12px;color:var(--caramel-dark);font-weight:700;">📦 Takeout Food — enter box count (₱10/box) on payment</div>`
+          : "";
         const itemsHtml = (o.items || []).map((it) => {
           const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
           return `<div><strong>${it.qty}x ${escapeHtml(it.name)}</strong>${mods ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(mods)}</div>` : ""}</div>`;
-        }).join("") + (o.takeoutFee > 0 ? `<div style="font-size:12.5px;color:var(--caramel-dark);font-weight:700;">📦 Takeout Box (+${formatPHP(o.takeoutFee)})</div>` : "");
+        }).join("") + takeoutReminder;
 
         return `
           <div class="order-card incoming-qr">
@@ -975,6 +1067,7 @@
 
       function loadQrOrderIntoCart(ord) {
         editingQrOrder = ord;
+        takeoutBoxesManual = false;
         cart = (ord.items || []).map((it) => ({
           sig: `${it.itemId || it.name}::${(it.mods || []).join("|")}::${it.note || ""}`,
           itemId: it.itemId || "",
@@ -986,6 +1079,10 @@
           qty: Number(it.qty) || 1
         }));
         document.getElementById("customerNameInput").value = ord.customerName || "";
+        if (typeof ord.takeoutBoxes === "number" && ord.takeoutBoxes > 0) {
+          takeoutBoxes = ord.takeoutBoxes;
+          takeoutBoxesManual = true;
+        }
         setOrderTypeUI(ord.orderType === "Takeout" ? "Takeout" : "Dine-In");
         document.getElementById("discountSelect").value = "none";
         document.getElementById("customDiscountRow").style.display = "none";
@@ -1052,10 +1149,11 @@
       const minsAgo = Math.max(0, Math.floor((Date.now() - new Date(o.createdAt).getTime()) / 60000));
       const spotText = o.spotNote ? ` • Spot: ${o.spotNote}` : "";
       const qrBadge = o.source === "qr" ? "📲 " : "";
+      const boxCount = o.takeoutBoxes || (o.takeoutFee ? Math.round(o.takeoutFee / BOX_UNIT_PRICE) : 0);
       const itemsHtml = (o.items || []).map((it) => {
         const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
         return `<div><strong>${it.qty}x ${escapeHtml(it.name)}</strong>${mods ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(mods)}</div>` : ""}</div>`;
-      }).join("") + (o.takeoutFee > 0 ? `<div style="font-size:12.5px;color:var(--caramel-dark);font-weight:700;">📦 Takeout Box (+${formatPHP(o.takeoutFee)})</div>` : "");
+      }).join("") + (o.takeoutFee > 0 ? `<div style="font-size:12.5px;color:var(--caramel-dark);font-weight:700;">📦 Takeout Boxes (${boxCount} × ₱${BOX_UNIT_PRICE}: +${formatPHP(o.takeoutFee)})</div>` : "");
 
       let actionButtons = "";
       if (o.status === "preparing") {
@@ -1181,14 +1279,15 @@
       return;
     }
     const rows = [
-      ["Date", "Time", "Order #", "Source", "Customer Name", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Takeout Fee", "Discount", "Total", "Items"]
+      ["Date", "Time", "Order #", "Source", "Customer Name", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Takeout Boxes", "Takeout Fee", "Discount", "Total", "Items"]
     ];
     valid.forEach((o) => {
       const t = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const itemsStr = (o.items || []).map((i) => `${i.qty}x ${i.name}${i.mods && i.mods.length ? " (" + i.mods.join("/") + ")" : ""}`).join("; ");
+      const boxCount = o.takeoutBoxes || (o.takeoutFee ? Math.round(o.takeoutFee / BOX_UNIT_PRICE) : 0);
       rows.push([
         o.dateStr, t, o.orderNumber || "", o.source || "pos", o.customerName, o.orderType, o.status,
-        o.paymentMethod, o.paymentRef || "", o.subtotal || o.total, o.takeoutFee || 0, o.discount || 0, o.total, itemsStr
+        o.paymentMethod, o.paymentRef || "", o.subtotal || o.total, boxCount, o.takeoutFee || 0, o.discount || 0, o.total, itemsStr
       ]);
     });
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
