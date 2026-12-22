@@ -271,3 +271,26 @@ window.TAMBAYAN_DEFAULT_MENU = [
   { id: "sp-35", category: "spirits", name: "VAT 69 (Shot)", price: 25, modifiers: [], available: true },
   { id: "sp-36", category: "spirits", name: "Rare J&B (Shot)", price: 45, modifiers: [], available: true }
 ];
+
+// Takeout Box Fee Rule: +₱10 per Takeout order whenever the order contains non-drink food items (₱0 for drinks-only)
+window.TAMBAYAN_TAKEOUT_BOX_FEE = 10;
+window.TAMBAYAN_FOOD_CATEGORIES = ["wings", "silogs-meals", "bites-snacks"];
+
+window.itemNeedsTakeoutBox = function (entry, catalog) {
+  if (!entry) return false;
+  if (entry.itemId === "wg-5" || entry.id === "wg-5" || /glass of drink/i.test(entry.name || "")) {
+    return false;
+  }
+  let cat = entry.category || "";
+  if (!cat && Array.isArray(catalog)) {
+    const found = catalog.find((m) => m.id === (entry.itemId || entry.id) || m.name === entry.name);
+    if (found) cat = found.category || "";
+  }
+  return window.TAMBAYAN_FOOD_CATEGORIES.indexOf(cat) !== -1;
+};
+
+window.computeTakeoutBoxFee = function (cartItems, orderType, catalog) {
+  if (orderType !== "Takeout" || !Array.isArray(cartItems) || cartItems.length === 0) return 0;
+  const hasFood = cartItems.some((c) => (Number(c.qty) || 0) > 0 && window.itemNeedsTakeoutBox(c, catalog));
+  return hasFood ? window.TAMBAYAN_TAKEOUT_BOX_FEE : 0;
+};

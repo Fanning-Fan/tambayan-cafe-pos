@@ -7,6 +7,9 @@ intake/**/*.png
 .netlify
 .netlify/
 
+# Keep sales pitch decks local/private (out of public GitHub repo)
+*.pptx
+
 # OS / Editor files
 .DS_Store
 Thumbs.db

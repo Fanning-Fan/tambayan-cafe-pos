@@ -451,6 +451,7 @@
     document.querySelectorAll(".type-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.ordertype === typeVal);
     });
+    renderCart();
   }
 
   document.querySelectorAll(".type-btn").forEach((btn) => {
@@ -600,6 +601,7 @@
       cart.push({
         sig,
         itemId: item.id,
+        category: item.category || "",
         name: item.name,
         unitPrice,
         mods: modLabels,
@@ -613,15 +615,16 @@
   function calculateTotals() {
     const subtotal = cart.reduce((sum, c) => sum + c.unitPrice * c.qty, 0);
     const count = cart.reduce((sum, c) => sum + c.qty, 0);
+    const takeoutFee = window.computeTakeoutBoxFee ? window.computeTakeoutBoxFee(cart, orderType, menuItems) : 0;
     const discType = document.getElementById("discountSelect").value;
     let discount = 0;
     if (discType === "sc_pwd") discount = subtotal * 0.2;
     else if (discType === "promo10") discount = subtotal * 0.1;
     else if (discType === "custom") {
-      discount = Math.min(subtotal, Math.max(0, Number(document.getElementById("customDiscountInput").value) || 0));
+      discount = Math.min(subtotal + takeoutFee, Math.max(0, Number(document.getElementById("customDiscountInput").value) || 0));
     }
-    const grandTotal = Math.max(0, subtotal - discount);
-    return { subtotal, count, discount, discType, grandTotal };
+    const grandTotal = Math.max(0, subtotal + takeoutFee - discount);
+    return { subtotal, count, takeoutFee, discount, discType, grandTotal };
   }
 
   function renderCart() {
@@ -680,9 +683,16 @@
       });
     }
 
-    const { subtotal, count, discount, grandTotal } = calculateTotals();
+    const { subtotal, count, takeoutFee, discount, grandTotal } = calculateTotals();
     document.getElementById("cartCountLabel").textContent = count;
     document.getElementById("subtotalLabel").textContent = formatPHP(subtotal);
+    const takeoutLine = document.getElementById("takeoutFeeLine");
+    if (takeoutFee > 0) {
+      takeoutLine.style.display = "flex";
+      document.getElementById("takeoutFeeLabel").textContent = "+" + formatPHP(takeoutFee);
+    } else {
+      takeoutLine.style.display = "none";
+    }
     const discLine = document.getElementById("discountLine");
     if (discount > 0) {
       discLine.style.display = "flex";
@@ -825,7 +835,7 @@
     const seqNum = editingQrOrder && editingQrOrder.orderNumber ? editingQrOrder.orderNumber : nextOrderNumber();
     const rawName = document.getElementById("checkoutCustomerInput").value.trim();
     const customerName = rawName || `Walk-in #${seqNum}`;
-    const { subtotal, discount, discType, grandTotal } = calculateTotals();
+    const { subtotal, takeoutFee, discount, discType, grandTotal } = calculateTotals();
     const tendered = selectedPayMethod === "Cash" ? Number(document.getElementById("cashTenderedInput").value) || grandTotal : grandTotal;
     const change = selectedPayMethod === "Cash" ? Math.max(0, tendered - grandTotal) : 0;
 
@@ -837,6 +847,7 @@
         orderType,
         items: JSON.parse(JSON.stringify(cart)),
         subtotal,
+        takeoutFee,
         discount,
         discountType: discType,
         total: grandTotal,
@@ -866,6 +877,7 @@
         orderType,
         items: JSON.parse(JSON.stringify(cart)),
         subtotal,
+        takeoutFee,
         discount,
         discountType: discType,
         total: grandTotal,
@@ -937,7 +949,7 @@
         const itemsHtml = (o.items || []).map((it) => {
           const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
           return `<div><strong>${it.qty}x ${escapeHtml(it.name)}</strong>${mods ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(mods)}</div>` : ""}</div>`;
-        }).join("");
+        }).join("") + (o.takeoutFee > 0 ? `<div style="font-size:12.5px;color:var(--caramel-dark);font-weight:700;">📦 Takeout Box (+${formatPHP(o.takeoutFee)})</div>` : "");
 
         return `
           <div class="order-card incoming-qr">
@@ -966,6 +978,7 @@
         cart = (ord.items || []).map((it) => ({
           sig: `${it.itemId || it.name}::${(it.mods || []).join("|")}::${it.note || ""}`,
           itemId: it.itemId || "",
+          category: it.category || "",
           name: it.name,
           unitPrice: Number(it.unitPrice) || 0,
           mods: it.mods || [],
@@ -1042,7 +1055,7 @@
       const itemsHtml = (o.items || []).map((it) => {
         const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
         return `<div><strong>${it.qty}x ${escapeHtml(it.name)}</strong>${mods ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(mods)}</div>` : ""}</div>`;
-      }).join("");
+      }).join("") + (o.takeoutFee > 0 ? `<div style="font-size:12.5px;color:var(--caramel-dark);font-weight:700;">📦 Takeout Box (+${formatPHP(o.takeoutFee)})</div>` : "");
 
       let actionButtons = "";
       if (o.status === "preparing") {
@@ -1168,14 +1181,14 @@
       return;
     }
     const rows = [
-      ["Date", "Time", "Order #", "Source", "Customer Name", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Discount", "Total", "Items"]
+      ["Date", "Time", "Order #", "Source", "Customer Name", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Takeout Fee", "Discount", "Total", "Items"]
     ];
     valid.forEach((o) => {
       const t = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const itemsStr = (o.items || []).map((i) => `${i.qty}x ${i.name}${i.mods && i.mods.length ? " (" + i.mods.join("/") + ")" : ""}`).join("; ");
       rows.push([
         o.dateStr, t, o.orderNumber || "", o.source || "pos", o.customerName, o.orderType, o.status,
-        o.paymentMethod, o.paymentRef || "", o.subtotal || o.total, o.discount || 0, o.total, itemsStr
+        o.paymentMethod, o.paymentRef || "", o.subtotal || o.total, o.takeoutFee || 0, o.discount || 0, o.total, itemsStr
       ]);
     });
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
