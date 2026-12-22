@@ -1,100 +1,124 @@
 /**
- * Tambayan Cafe POS — Live Google Sheets Auto-Sync Web App
- * Organizes & updates 3 formatted tabs automatically whenever the POS has Wi-Fi:
- *   1. Daily Summary
- *   2. Transactions (in-place updates by Order ID — edits & voids never duplicate rows!)
- *   3. Best Sellers
+ * Tambayan Cafe POS — Live Google Sheets Dashboard & Auto-Sync Web App
+ *
+ * Automatically creates & updates 4 color-coded, easy-on-the-eyes tabs whenever the POS has Wi-Fi:
+ *   1. Sales Overview  — At-a-glance period dashboard with clickable From/To calendar date pickers,
+ *                        color-coded KPI cards, and Today / Last 7 Days / Monthly / All-Time comparisons.
+ *   2. Daily Summary   — Day-by-day sales, order channels (Counter vs QR), payment split, takeout boxes & discounts.
+ *   3. Transactions    — Full order-by-order ledger (edits & voids update existing rows in place by Order ID).
+ *   4. Best Sellers    — Ranked item performance with unit share (%) and gross item revenue (₱).
  */
 
+const TAB_OVERVIEW = "Sales Overview";
 const TAB_SUMMARY = "Daily Summary";
 const TAB_TX = "Transactions";
 const TAB_TOP = "Best Sellers";
 
-const HEADER_BG = "#2C1A12";
-const HEADER_FG = "#FAF6F0";
+const PALETTE = {
+  espresso: "#2C1A12",
+  roast: "#4A2E20",
+  caramel: "#C87D4B",
+  creamBg: "#FAF6F0",
+  latteHeader: "#EFE6DA",
+  white: "#FFFFFF",
+  border: "#E2D6C8",
+  textDark: "#2C1A12",
+  textMuted: "#6E5646",
+
+  sageBg: "#E8F5E9",
+  sageBorder: "#B7DFC2",
+  sageText: "#1B5E20",
+
+  mintBg: "#EDF7ED",
+  mintText: "#1E5631",
+
+  blueBg: "#E3F2FD",
+  blueBorder: "#BBDEFB",
+  blueText: "#0D47A1",
+
+  lavenderBg: "#EDE7F6",
+  lavenderBorder: "#D1C4E9",
+  lavenderText: "#4527A0",
+
+  tealBg: "#E0F2F1",
+  tealText: "#00695C",
+
+  amberBg: "#FFF8E1",
+  amberBorder: "#FFE082",
+  amberText: "#8D4E00",
+
+  caramelTint: "#FDF3E7",
+  caramelBorder: "#E6C9A8",
+
+  peachBg: "#FFF3E0",
+  peachBorder: "#FFE0B2",
+  peachText: "#9A4300",
+
+  sandBg: "#F4ECE3",
+  sandBorder: "#D7C6B4",
+
+  roseBg: "#FDECEA",
+  roseText: "#B71C1C",
+
+  goldRow: "#FFF8DC",
+  silverRow: "#F5F5F4",
+  bronzeRow: "#FBE9E7"
+};
+
 const PESO_FMT = "₱#,##0.00";
+const INT_FMT = "#,##0";
+const PCT_FMT = "0.0%";
+const DATE_FMT = "yyyy-mm-dd";
 
 function setupSheets() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  ensureTab_(ss, TAB_SUMMARY, [
-    "Date",
-    "Verified Orders",
-    "Voided Orders",
-    "Cash Sales (₱)",
-    "GCash Sales (₱)",
-    "Maya Sales (₱)",
-    "Bank / Card (₱)",
-    "Takeout Boxes",
-    "Takeout Fees (₱)",
-    "Discounts (₱)",
-    "Total Net Revenue (₱)"
-  ], [115, 120, 110, 130, 130, 125, 130, 115, 130, 120, 165]);
+  try {
+    ss.setSpreadsheetTimeZone("Asia/Manila");
+  } catch (e) {}
 
-  ensureTab_(ss, TAB_TX, [
-    "Date",
-    "Time",
-    "Order #",
-    "Channel",
-    "Customer Name",
-    "Order Type",
-    "Status",
-    "Payment Method",
-    "Payment Ref",
-    "Items Ordered",
-    "Items Subtotal (₱)",
-    "Takeout Boxes",
-    "Takeout Fee (₱)",
-    "Discount (₱)",
-    "Total Paid (₱)",
-    "Last Synced",
-    "Order ID"
-  ], [105, 95, 80, 110, 150, 100, 110, 130, 115, 340, 135, 110, 125, 115, 135, 155, 190]);
+  ensureOverviewTab_(ss);
+  ensureDailySummaryTab_(ss);
+  ensureTransactionsTab_(ss);
+  ensureBestSellersTab_(ss);
 
-  ensureTab_(ss, TAB_TOP, [
-    "Rank",
-    "Item Name",
-    "Total Qty Sold",
-    "Gross Item Sales (₱)"
-  ], [70, 260, 130, 165]);
-
+  // Remove default blank Sheet1 once our 4 formatted tabs exist
   const defaultSheet = ss.getSheetByName("Sheet1");
   if (defaultSheet && ss.getSheets().length > 1) {
-    try { ss.deleteSheet(defaultSheet); } catch (err) {}
+    try {
+      ss.deleteSheet(defaultSheet);
+    } catch (err) {}
   }
-}
 
-function ensureTab_(ss, name, headers, widths) {
-  let sh = ss.getSheetByName(name);
-  if (!sh) sh = ss.insertSheet(name);
-  const hRange = sh.getRange(1, 1, 1, headers.length);
-  hRange.setValues([headers]);
-  hRange
-    .setBackground(HEADER_BG)
-    .setFontColor(HEADER_FG)
-    .setFontWeight("bold")
-    .setFontFamily("Arial")
-    .setFontSize(10)
-    .setVerticalAlignment("middle");
-  sh.setRowHeight(1, 34);
-  sh.setFrozenRows(1);
-  if (widths && widths.length === headers.length) {
-    for (let i = 0; i < widths.length; i++) {
-      sh.setColumnWidth(i + 1, widths[i]);
-    }
-  }
-  return sh;
+  // Keep tabs in clean reading order
+  try {
+    ss.setActiveSheet(ss.getSheetByName(TAB_OVERVIEW));
+    ss.moveActiveSheet(1);
+    ss.setActiveSheet(ss.getSheetByName(TAB_SUMMARY));
+    ss.moveActiveSheet(2);
+    ss.setActiveSheet(ss.getSheetByName(TAB_TX));
+    ss.moveActiveSheet(3);
+    ss.setActiveSheet(ss.getSheetByName(TAB_TOP));
+    ss.moveActiveSheet(4);
+    ss.setActiveSheet(ss.getSheetByName(TAB_OVERVIEW));
+  } catch (e) {}
 }
 
 function doGet() {
   setupSheets();
-  return ContentService
-    .createTextOutput(JSON.stringify({ ok: true, service: "Tambayan Cafe Google Sheets Sync Ready" }))
-    .setMimeType(ContentService.MimeType.JSON);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const txSheet = ss.getSheetByName(TAB_TX);
+  const existing = readExistingTransactions_(txSheet);
+  rebuildSummaries_(ss, existing.rows);
+  return jsonOut_({
+    ok: true,
+    service: "Tambayan Cafe Google Sheets Live Dashboard Ready",
+    tabs: [TAB_OVERVIEW, TAB_SUMMARY, TAB_TX, TAB_TOP]
+  });
 }
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  lock.waitLock(25000);
   try {
     setupSheets();
     const body = JSON.parse((e && e.postData && e.postData.contents) || "{}");
@@ -104,24 +128,12 @@ function doPost(e) {
     }
 
     const incomingOrders = Array.isArray(body.orders) ? body.orders : [];
-    if (incomingOrders.length === 0) {
-      return jsonOut_({ ok: true, synced: 0 });
-    }
-
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const txSheet = ss.getSheetByName(TAB_TX);
-    const lastRow = txSheet.getLastRow();
 
-    // Load existing Transactions rows keyed by Order ID (Col 17)
-    let existingValues = [];
-    const idToRowIdx = {};
-    if (lastRow >= 2) {
-      existingValues = txSheet.getRange(2, 1, lastRow - 1, 17).getValues();
-      for (let i = 0; i < existingValues.length; i++) {
-        const oid = String(existingValues[i][16] || "").trim();
-        if (oid) idToRowIdx[oid] = i;
-      }
-    }
+    const existing = readExistingTransactions_(txSheet);
+    const existingValues = existing.rows;
+    const idToRowIdx = existing.idMap;
 
     const nowStamp = Utilities.formatDate(new Date(), "Asia/Manila", "yyyy-MM-dd hh:mm a");
 
@@ -130,7 +142,7 @@ function doPost(e) {
       if (o.status === "pending_verification" || o.status === "declined") return;
 
       const created = o.createdAt ? new Date(o.createdAt) : new Date();
-      const dateStr = o.dateStr || Utilities.formatDate(created, "Asia/Manila", "yyyy-MM-dd");
+      const dateStr = cleanDateStr_(o.dateStr || Utilities.formatDate(created, "Asia/Manila", "yyyy-MM-dd"));
       const timeStr = Utilities.formatDate(created, "Asia/Manila", "hh:mm a");
       const channel = o.source === "qr" ? "Phone QR" : "Counter POS";
       const statusUp = String(o.status || "preparing").toUpperCase();
@@ -175,7 +187,7 @@ function doPost(e) {
       }
     });
 
-    // Sort Transactions newest first (Date desc, then Order ID / Time desc)
+    // Sort Transactions newest first (Date desc, then Order ID desc)
     existingValues.sort(function (a, b) {
       const da = String(a[0]);
       const db = String(b[0]);
@@ -183,26 +195,7 @@ function doPost(e) {
       return String(b[16]).localeCompare(String(a[16]));
     });
 
-    // Write Transactions back cleanly
-    if (existingValues.length > 0) {
-      const txRange = txSheet.getRange(2, 1, existingValues.length, 17);
-      txRange.setValues(existingValues);
-      txRange.setVerticalAlignment("middle").setFontFamily("Arial").setFontSize(10);
-      txSheet.getRange(2, 11, existingValues.length, 1).setNumberFormat(PESO_FMT);
-      txSheet.getRange(2, 13, existingValues.length, 3).setNumberFormat(PESO_FMT);
-      txSheet.getRange(2, 15, existingValues.length, 1).setFontWeight("bold");
-
-      // Subtle status row tinting
-      const bgs = existingValues.map(function (r, idx) {
-        const st = String(r[6]);
-        let color = idx % 2 === 0 ? "#FFFFFF" : "#FAF6F0";
-        if (st === "VOIDED") color = "#FDECEA";
-        return new Array(17).fill(color);
-      });
-      txRange.setBackgrounds(bgs);
-    }
-
-    // Rebuild Daily Summary & Best Sellers from all non-voided transactions
+    writeTransactionsStyled_(txSheet, existingValues);
     rebuildSummaries_(ss, existingValues);
 
     return jsonOut_({ ok: true, synced: incomingOrders.length, totalRows: existingValues.length });
@@ -213,27 +206,386 @@ function doPost(e) {
   }
 }
 
+/* ==========================================================================
+ * TAB SETUP & COLORFUL FORMATTING HELPERS
+ * ========================================================================== */
+
+function ensureOverviewTab_(ss) {
+  let sh = ss.getSheetByName(TAB_OVERVIEW);
+  const isNew = !sh;
+  if (!sh) sh = ss.insertSheet(TAB_OVERVIEW);
+  sh.setTabColor(PALETTE.caramel);
+  sh.setHiddenGridlines(true);
+
+  const widths = [22, 185, 130, 130, 130, 130, 130, 135, 150, 22];
+  for (let i = 0; i < widths.length; i++) {
+    sh.setColumnWidth(i + 1, widths[i]);
+  }
+
+  if (isNew) {
+    paintOverviewDashboard_(ss, [], 0, 0);
+  }
+  return sh;
+}
+
+function ensureDailySummaryTab_(ss) {
+  let sh = ss.getSheetByName(TAB_SUMMARY);
+  if (!sh) sh = ss.insertSheet(TAB_SUMMARY);
+  sh.setTabColor(PALETTE.sageText);
+
+  const headers = [
+    "Date",
+    "Day",
+    "Verified Orders",
+    "Counter POS",
+    "Phone QR",
+    "Voided",
+    "Cash (₱)",
+    "GCash (₱)",
+    "Maya (₱)",
+    "Bank / Card (₱)",
+    "Takeout Boxes",
+    "Takeout Fees (₱)",
+    "Discounts (₱)",
+    "Avg Order (₱)",
+    "Total Net Sales (₱)"
+  ];
+  const widths = [110, 68, 120, 105, 98, 78, 125, 125, 118, 125, 112, 128, 118, 125, 160];
+
+  // Row 1: Top Banner
+  const banner = sh.getRange(1, 1, 1, headers.length);
+  banner.merge();
+  banner
+    .setValue("📅  TAMBAYAN CAFE — DAILY SALES BREAKDOWN")
+    .setBackground(PALETTE.espresso)
+    .setFontColor(PALETTE.creamBg)
+    .setFontFamily("Arial")
+    .setFontSize(12)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+  sh.setRowHeight(1, 38);
+
+  // Row 2: Live All-Time Totals Strip
+  const totalsRow = [
+    "ALL-TIME TOTALS",
+    "=IF(COUNTA(A4:A)=0, \"0 days\", COUNTA(A4:A) & \" days\")",
+    "=SUM(C4:C)",
+    "=SUM(D4:D)",
+    "=SUM(E4:E)",
+    "=SUM(F4:F)",
+    "=SUM(G4:G)",
+    "=SUM(H4:H)",
+    "=SUM(I4:I)",
+    "=SUM(J4:J)",
+    "=SUM(K4:K)",
+    "=SUM(L4:L)",
+    "=SUM(M4:M)",
+    "=IFERROR(O2/C2, 0)",
+    "=SUM(O4:O)"
+  ];
+  const tRange = sh.getRange(2, 1, 1, headers.length);
+  tRange
+    .setValues([totalsRow])
+    .setBackground(PALETTE.sageBg)
+    .setFontColor(PALETTE.sageText)
+    .setFontFamily("Arial")
+    .setFontSize(10)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle")
+    .setBorder(true, true, true, true, false, false, PALETTE.sageBorder, SpreadsheetApp.BorderStyle.SOLID);
+  sh.getRange(2, 3, 1, 4).setNumberFormat(INT_FMT).setHorizontalAlignment("center");
+  sh.getRange(2, 7, 1, 4).setNumberFormat(PESO_FMT);
+  sh.getRange(2, 11, 1, 1).setNumberFormat(INT_FMT).setHorizontalAlignment("center");
+  sh.getRange(2, 12, 1, 4).setNumberFormat(PESO_FMT);
+  sh.setRowHeight(2, 30);
+
+  // Row 3: Column Headers (Frozen)
+  const hRange = sh.getRange(3, 1, 1, headers.length);
+  hRange
+    .setValues([headers])
+    .setBackground(PALETTE.roast)
+    .setFontColor(PALETTE.creamBg)
+    .setFontFamily("Arial")
+    .setFontSize(10)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+  sh.getRange(3, 1, 1, 6).setHorizontalAlignment("center");
+  sh.getRange(3, 7, 1, 4).setHorizontalAlignment("right");
+  sh.getRange(3, 11, 1, 1).setHorizontalAlignment("center");
+  sh.getRange(3, 12, 1, 4).setHorizontalAlignment("right");
+  sh.setRowHeight(3, 34);
+  sh.setFrozenRows(3);
+
+  for (let i = 0; i < widths.length; i++) {
+    sh.setColumnWidth(i + 1, widths[i]);
+  }
+  return sh;
+}
+
+function ensureTransactionsTab_(ss) {
+  let sh = ss.getSheetByName(TAB_TX);
+  if (!sh) sh = ss.insertSheet(TAB_TX);
+  sh.setTabColor(PALETTE.roast);
+
+  const headers = [
+    "Date",
+    "Time",
+    "Order #",
+    "Channel",
+    "Customer Name",
+    "Order Type",
+    "Status",
+    "Payment Method",
+    "Payment Ref",
+    "Items Ordered",
+    "Items Subtotal (₱)",
+    "Takeout Boxes",
+    "Takeout Fee (₱)",
+    "Discount (₱)",
+    "Total Paid (₱)",
+    "Last Synced",
+    "Order ID"
+  ];
+  const widths = [105, 90, 82, 112, 155, 98, 112, 128, 115, 355, 132, 108, 122, 112, 138, 152, 195];
+
+  const banner = sh.getRange(1, 1, 1, headers.length);
+  banner.merge();
+  banner
+    .setValue("🧾  TAMBAYAN CAFE — COMPLETE ORDER TRANSACTIONS LOG (EDITS & VOIDS UPDATE IN PLACE)")
+    .setBackground(PALETTE.espresso)
+    .setFontColor(PALETTE.creamBg)
+    .setFontFamily("Arial")
+    .setFontSize(12)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+  sh.setRowHeight(1, 38);
+
+  const hRange = sh.getRange(2, 1, 1, headers.length);
+  hRange
+    .setValues([headers])
+    .setBackground(PALETTE.roast)
+    .setFontColor(PALETTE.creamBg)
+    .setFontFamily("Arial")
+    .setFontSize(10)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+  sh.setRowHeight(2, 34);
+  sh.setFrozenRows(2);
+
+  for (let i = 0; i < widths.length; i++) {
+    sh.setColumnWidth(i + 1, widths[i]);
+  }
+  return sh;
+}
+
+function ensureBestSellersTab_(ss) {
+  let sh = ss.getSheetByName(TAB_TOP);
+  if (!sh) sh = ss.insertSheet(TAB_TOP);
+  sh.setTabColor("#D97706");
+
+  const headers = [
+    "Rank",
+    "Item Name",
+    "Units Sold",
+    "Share of Units",
+    "Gross Item Sales (₱)",
+    "Share of Revenue"
+  ];
+  const widths = [78, 280, 120, 125, 165, 135];
+
+  const banner = sh.getRange(1, 1, 1, headers.length);
+  banner.merge();
+  banner
+    .setValue("🏆  TAMBAYAN CAFE — BEST-SELLING ITEMS & MENU PERFORMANCE")
+    .setBackground(PALETTE.espresso)
+    .setFontColor(PALETTE.creamBg)
+    .setFontFamily("Arial")
+    .setFontSize(12)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+  sh.setRowHeight(1, 38);
+
+  const hRange = sh.getRange(2, 1, 1, headers.length);
+  hRange
+    .setValues([headers])
+    .setBackground(PALETTE.roast)
+    .setFontColor(PALETTE.creamBg)
+    .setFontFamily("Arial")
+    .setFontSize(10)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+  sh.getRange(2, 1, 1, 1).setHorizontalAlignment("center");
+  sh.getRange(2, 3, 1, 4).setHorizontalAlignment("right");
+  sh.setRowHeight(2, 34);
+  sh.setFrozenRows(2);
+
+  for (let i = 0; i < widths.length; i++) {
+    sh.setColumnWidth(i + 1, widths[i]);
+  }
+  return sh;
+}
+
+/* ==========================================================================
+ * TRANSACTIONS READ / WRITE WITH COLOR-CODED PILLS & ZEBRA STRIPING
+ * ========================================================================== */
+
+function readExistingTransactions_(txSheet) {
+  const lastRow = txSheet.getLastRow();
+  let rows = [];
+  const idMap = {};
+
+  // Handle upgrade cleanly if an older 1-header sheet existed, otherwise start at Row 3
+  const headerProbe = String(txSheet.getRange(2, 1).getValue() || "");
+  const startRow = headerProbe === "Date" ? 3 : 2;
+
+  if (lastRow >= startRow) {
+    rows = txSheet.getRange(startRow, 1, lastRow - startRow + 1, 17).getValues();
+    rows = rows.filter(function (r) {
+      return String(r[16] || "").trim() !== "";
+    });
+    for (let i = 0; i < rows.length; i++) {
+      rows[i][0] = cleanDateStr_(rows[i][0]);
+      const oid = String(rows[i][16] || "").trim();
+      if (oid) idMap[oid] = i;
+    }
+  }
+  return { rows: rows, idMap: idMap };
+}
+
+function writeTransactionsStyled_(txSheet, existingValues) {
+  const lastRow = txSheet.getLastRow();
+  if (lastRow >= 3) {
+    txSheet.getRange(3, 1, lastRow - 2, 17).clearContent().clearFormat();
+  }
+  if (existingValues.length === 0) return;
+
+  const n = existingValues.length;
+  const txRange = txSheet.getRange(3, 1, n, 17);
+  txRange
+    .setValues(existingValues)
+    .setVerticalAlignment("middle")
+    .setFontFamily("Arial")
+    .setFontSize(10)
+    .setBorder(true, true, true, true, true, true, PALETTE.border, SpreadsheetApp.BorderStyle.SOLID);
+
+  txSheet.setRowHeights(3, n, 28);
+  txSheet.getRange(3, 1, n, 4).setHorizontalAlignment("center");
+  txSheet.getRange(3, 6, n, 3).setHorizontalAlignment("center");
+  txSheet.getRange(3, 10, n, 1).setWrap(true);
+  txSheet.getRange(3, 11, n, 1).setNumberFormat(PESO_FMT);
+  txSheet.getRange(3, 12, n, 1).setNumberFormat(INT_FMT).setHorizontalAlignment("center");
+  txSheet.getRange(3, 13, n, 3).setNumberFormat(PESO_FMT);
+
+  const bgs = [];
+  const fgs = [];
+  const weights = [];
+
+  for (let idx = 0; idx < n; idx++) {
+    const r = existingValues[idx];
+    const channel = String(r[3] || "");
+    const st = String(r[6] || "");
+    const pay = String(r[7] || "");
+    const baseBg = idx % 2 === 0 ? PALETTE.white : PALETTE.creamBg;
+
+    const rowBg = new Array(17).fill(baseBg);
+    const rowFg = new Array(17).fill(PALETTE.textDark);
+    const rowWt = new Array(17).fill("normal");
+
+    rowWt[2] = "bold"; // Order #
+    rowWt[4] = "bold"; // Customer Name
+    rowWt[6] = "bold"; // Status
+    rowWt[7] = "bold"; // Payment Method
+    rowWt[14] = "bold"; // Total Paid
+
+    if (st === "VOIDED") {
+      for (let c = 0; c < 17; c++) {
+        rowBg[c] = PALETTE.roseBg;
+        rowFg[c] = PALETTE.roseText;
+      }
+    } else {
+      if (channel === "Phone QR") {
+        rowBg[3] = PALETTE.peachBg;
+        rowFg[3] = PALETTE.peachText;
+      }
+      if (st === "COMPLETED") {
+        rowBg[6] = PALETTE.sageBg;
+        rowFg[6] = PALETTE.sageText;
+      } else {
+        rowBg[6] = PALETTE.amberBg;
+        rowFg[6] = PALETTE.amberText;
+      }
+
+      if (pay === "Cash") {
+        rowBg[7] = PALETTE.mintBg;
+        rowFg[7] = PALETTE.mintText;
+      } else if (pay === "GCash") {
+        rowBg[7] = PALETTE.blueBg;
+        rowFg[7] = PALETTE.blueText;
+      } else if (pay === "Maya") {
+        rowBg[7] = PALETTE.tealBg;
+        rowFg[7] = PALETTE.tealText;
+      } else {
+        rowBg[7] = PALETTE.lavenderBg;
+        rowFg[7] = PALETTE.lavenderText;
+      }
+
+      rowBg[14] = PALETTE.sageBg;
+      rowFg[14] = PALETTE.sageText;
+    }
+
+    rowFg[15] = PALETTE.textMuted;
+    rowFg[16] = PALETTE.textMuted;
+
+    bgs.push(rowBg);
+    fgs.push(rowFg);
+    weights.push(rowWt);
+  }
+
+  txRange.setBackgrounds(bgs);
+  txRange.setFontColors(fgs);
+  txRange.setFontWeights(weights);
+}
+
+/* ==========================================================================
+ * REBUILD DAILY SUMMARY, BEST SELLERS & AT-A-GLANCE OVERVIEW DASHBOARD
+ * ========================================================================== */
+
 function rebuildSummaries_(ss, txRows) {
   const sumSheet = ss.getSheetByName(TAB_SUMMARY);
   const topSheet = ss.getSheetByName(TAB_TOP);
 
   const byDate = {};
   const itemStats = {};
+  let totalUnitsAll = 0;
+  let totalItemRevAll = 0;
 
   txRows.forEach(function (r) {
-    const d = r[0] instanceof Date
-      ? Utilities.formatDate(r[0], "Asia/Manila", "yyyy-MM-dd")
-      : String(r[0] || "");
+    const d = cleanDateStr_(r[0]);
     if (!d) return;
     if (!byDate[d]) {
-      byDate[d] = { okCount: 0, voidCount: 0, cash: 0, gcash: 0, maya: 0, bank: 0, boxes: 0, boxFee: 0, disc: 0, net: 0 };
+      byDate[d] = {
+        okCount: 0,
+        posCount: 0,
+        qrCount: 0,
+        voidCount: 0,
+        cash: 0,
+        gcash: 0,
+        maya: 0,
+        bank: 0,
+        boxes: 0,
+        boxFee: 0,
+        disc: 0,
+        net: 0
+      };
     }
+
     const st = String(r[6] || "");
     if (st === "VOIDED") {
       byDate[d].voidCount += 1;
       return;
     }
 
+    const channel = String(r[3] || "");
     const pay = String(r[7] || "Cash");
     const boxes = Number(r[11]) || 0;
     const boxFee = Number(r[12]) || 0;
@@ -241,6 +593,9 @@ function rebuildSummaries_(ss, txRows) {
     const total = Number(r[14]) || 0;
 
     byDate[d].okCount += 1;
+    if (channel === "Phone QR") byDate[d].qrCount += 1;
+    else byDate[d].posCount += 1;
+
     if (pay === "Cash") byDate[d].cash += total;
     else if (pay === "GCash") byDate[d].gcash += total;
     else if (pay === "Maya") byDate[d].maya += total;
@@ -251,7 +606,6 @@ function rebuildSummaries_(ss, txRows) {
     byDate[d].disc += disc;
     byDate[d].net += total;
 
-    // Parse "2x Spanish Latte (Iced) [₱318]; 1x Pork Tapsilog [₱135]" for Best Sellers tally
     const itemsCell = String(r[9] || "");
     if (itemsCell) {
       itemsCell.split("; ").forEach(function (part) {
@@ -264,47 +618,490 @@ function rebuildSummaries_(ss, txRows) {
           if (!itemStats[baseName]) itemStats[baseName] = { qty: 0, rev: 0 };
           itemStats[baseName].qty += qty;
           itemStats[baseName].rev += rev;
+          totalUnitsAll += qty;
+          totalItemRevAll += rev;
         }
       });
     }
   });
 
-  // Write Daily Summary
-  if (sumSheet.getLastRow() >= 2) {
-    sumSheet.getRange(2, 1, sumSheet.getLastRow() - 1, 11).clearContent().clearFormat();
+  // 1. Write Daily Summary (starting Row 4)
+  if (sumSheet.getLastRow() >= 4) {
+    sumSheet.getRange(4, 1, sumSheet.getLastRow() - 3, 15).clearContent().clearFormat();
   }
   const sumDates = Object.keys(byDate).sort(function (a, b) { return b.localeCompare(a); });
   if (sumDates.length > 0) {
     const sumValues = sumDates.map(function (d) {
       const s = byDate[d];
-      return [d, s.okCount, s.voidCount, s.cash, s.gcash, s.maya, s.bank, s.boxes, s.boxFee, s.disc, s.net];
+      const parts = d.split("-");
+      const yr = Number(parts[0]);
+      const mo = Number(parts[1]);
+      const dy = Number(parts[2]);
+      const dateFormula = yr && mo && dy ? "=DATE(" + yr + "," + mo + "," + dy + ")" : d;
+      const dayLabel = dayOfWeekShort_(yr, mo, dy);
+      const avgOrder = s.okCount > 0 ? s.net / s.okCount : 0;
+      return [
+        dateFormula,
+        dayLabel,
+        s.okCount,
+        s.posCount,
+        s.qrCount,
+        s.voidCount,
+        s.cash,
+        s.gcash,
+        s.maya,
+        s.bank,
+        s.boxes,
+        s.boxFee,
+        s.disc,
+        avgOrder,
+        s.net
+      ];
     });
-    const sRange = sumSheet.getRange(2, 1, sumValues.length, 11);
-    sRange.setValues(sumValues).setFontFamily("Arial").setFontSize(10).setVerticalAlignment("middle");
-    sumSheet.getRange(2, 4, sumValues.length, 4).setNumberFormat(PESO_FMT);
-    sumSheet.getRange(2, 9, sumValues.length, 3).setNumberFormat(PESO_FMT);
-    sumSheet.getRange(2, 11, sumValues.length, 1).setFontWeight("bold").setBackground("#E7F6EC");
+
+    const n = sumValues.length;
+    const sRange = sumSheet.getRange(4, 1, n, 15);
+    sRange
+      .setValues(sumValues)
+      .setFontFamily("Arial")
+      .setFontSize(10)
+      .setVerticalAlignment("middle")
+      .setBorder(true, true, true, true, true, true, PALETTE.border, SpreadsheetApp.BorderStyle.SOLID);
+
+    sumSheet.setRowHeights(4, n, 28);
+    sumSheet.getRange(4, 1, n, 1).setNumberFormat(DATE_FMT).setHorizontalAlignment("center").setFontWeight("bold");
+    sumSheet.getRange(4, 2, n, 1).setHorizontalAlignment("center").setFontColor(PALETTE.textMuted);
+    sumSheet.getRange(4, 3, n, 4).setNumberFormat(INT_FMT).setHorizontalAlignment("center");
+    sumSheet.getRange(4, 7, n, 4).setNumberFormat(PESO_FMT);
+    sumSheet.getRange(4, 11, n, 1).setNumberFormat(INT_FMT).setHorizontalAlignment("center");
+    sumSheet.getRange(4, 12, n, 4).setNumberFormat(PESO_FMT);
+
+    const sumBgs = sumValues.map(function (r, idx) {
+      const base = idx % 2 === 0 ? PALETTE.white : PALETTE.creamBg;
+      const row = new Array(15).fill(base);
+      row[6] = PALETTE.mintBg;
+      row[7] = PALETTE.blueBg;
+      row[14] = PALETTE.sageBg;
+      if (Number(r[5]) > 0) row[5] = PALETTE.roseBg;
+      return row;
+    });
+    sRange.setBackgrounds(sumBgs);
+    sumSheet.getRange(4, 15, n, 1).setFontWeight("bold").setFontColor(PALETTE.sageText);
   }
 
-  // Write Best Sellers
-  if (topSheet.getLastRow() >= 2) {
-    topSheet.getRange(2, 1, topSheet.getLastRow() - 1, 4).clearContent().clearFormat();
+  // 2. Write Best Sellers (starting Row 3)
+  if (topSheet.getLastRow() >= 3) {
+    topSheet.getRange(3, 1, topSheet.getLastRow() - 2, 6).clearContent().clearFormat();
   }
   const sortedItems = Object.keys(itemStats)
-    .map(function (name) { return { name: name, qty: itemStats[name].qty, rev: itemStats[name].rev }; })
-    .sort(function (a, b) { return b.qty - a.qty || b.rev - a.rev; });
+    .map(function (name) {
+      return { name: name, qty: itemStats[name].qty, rev: itemStats[name].rev };
+    })
+    .sort(function (a, b) {
+      return b.qty - a.qty || b.rev - a.rev;
+    });
 
   if (sortedItems.length > 0) {
     const topValues = sortedItems.map(function (it, idx) {
-      return [idx + 1, it.name, it.qty, it.rev];
+      const unitShare = totalUnitsAll > 0 ? it.qty / totalUnitsAll : 0;
+      const revShare = totalItemRevAll > 0 ? it.rev / totalItemRevAll : 0;
+      const medal = idx === 0 ? "🥇 1" : idx === 1 ? "🥈 2" : idx === 2 ? "🥉 3" : String(idx + 1);
+      return [medal, it.name, it.qty, unitShare, it.rev, revShare];
     });
-    topSheet.getRange(2, 1, topValues.length, 4)
+    const tn = topValues.length;
+    const tRange = topSheet.getRange(3, 1, tn, 6);
+    tRange
       .setValues(topValues)
       .setFontFamily("Arial")
       .setFontSize(10)
-      .setVerticalAlignment("middle");
-    topSheet.getRange(2, 4, topValues.length, 1).setNumberFormat(PESO_FMT);
+      .setVerticalAlignment("middle")
+      .setBorder(true, true, true, true, true, true, PALETTE.border, SpreadsheetApp.BorderStyle.SOLID);
+
+    topSheet.setRowHeights(3, tn, 28);
+    topSheet.getRange(3, 1, tn, 1).setHorizontalAlignment("center").setFontWeight("bold");
+    topSheet.getRange(3, 2, tn, 1).setFontWeight("bold");
+    topSheet.getRange(3, 3, tn, 1).setNumberFormat(INT_FMT);
+    topSheet.getRange(3, 4, tn, 1).setNumberFormat(PCT_FMT);
+    topSheet.getRange(3, 5, tn, 1).setNumberFormat(PESO_FMT).setFontWeight("bold");
+    topSheet.getRange(3, 6, tn, 1).setNumberFormat(PCT_FMT);
+
+    const topBgs = topValues.map(function (_, idx) {
+      if (idx === 0) return new Array(6).fill(PALETTE.goldRow);
+      if (idx === 1) return new Array(6).fill(PALETTE.silverRow);
+      if (idx === 2) return new Array(6).fill(PALETTE.bronzeRow);
+      return new Array(6).fill(idx % 2 === 0 ? PALETTE.white : PALETTE.creamBg);
+    });
+    tRange.setBackgrounds(topBgs);
   }
+
+  // 3. Refresh Sales Overview Dashboard (preserving user's chosen From/To filter dates!)
+  paintOverviewDashboard_(ss, sortedItems, totalUnitsAll, totalItemRevAll);
+}
+
+/* ==========================================================================
+ * EXECUTIVE OVERVIEW DASHBOARD (TAB 1) WITH PERIOD CALENDAR FILTER
+ * ========================================================================== */
+
+function paintOverviewDashboard_(ss, sortedItems, totalUnitsAll, totalItemRevAll) {
+  const sh = ss.getSheetByName(TAB_OVERVIEW);
+  if (!sh) return;
+
+  // Preserve custom From / To dates if already selected by user
+  const prevFromFormula = sh.getRange("D5").getFormula();
+  const prevFromVal = sh.getRange("D5").getValue();
+  const prevToFormula = sh.getRange("F5").getFormula();
+  const prevToVal = sh.getRange("F5").getValue();
+
+  const fullCanvas = sh.getRange(1, 1, 32, 10);
+  fullCanvas.breakApart();
+  fullCanvas.clearContent().clearFormat().clearDataValidations();
+  fullCanvas.setBackground(PALETTE.creamBg).setFontFamily("Arial");
+
+  sh.setRowHeight(1, 14);
+  sh.setRowHeight(2, 42);
+  sh.setRowHeight(3, 26);
+  sh.setRowHeight(4, 12);
+  sh.setRowHeight(5, 38);
+  sh.setRowHeight(6, 12);
+  sh.setRowHeight(7, 24);
+  sh.setRowHeight(8, 42);
+  sh.setRowHeight(9, 10);
+  sh.setRowHeight(10, 24);
+  sh.setRowHeight(11, 38);
+  sh.setRowHeight(12, 16);
+  sh.setRowHeight(13, 32);
+  sh.setRowHeight(14, 30);
+  for (let r = 15; r <= 21; r++) sh.setRowHeight(r, 29);
+  sh.setRowHeight(22, 16);
+  sh.setRowHeight(23, 32);
+  sh.setRowHeight(24, 28);
+  for (let r = 25; r <= 29; r++) sh.setRowHeight(r, 27);
+  sh.setRowHeight(30, 18);
+
+  const nowStamp = Utilities.formatDate(new Date(), "Asia/Manila", "MMM dd, yyyy • hh:mm a");
+
+  // Header Banner (Rows 2-3)
+  sh.getRange("B2:I2")
+    .merge()
+    .setValue("☕  TAMBAYAN CAFE — LIVE SALES & REVENUE OVERVIEW")
+    .setBackground(PALETTE.espresso)
+    .setFontColor(PALETTE.creamBg)
+    .setFontSize(14)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+
+  sh.getRange("B3:I3")
+    .merge()
+    .setValue("Last Synced: " + nowStamp + " (PH Time)   •   Tip: Double-click the From Date or To Date box below to pick any period on a calendar!")
+    .setBackground(PALETTE.roast)
+    .setFontColor("#EADBC8")
+    .setFontSize(9.5)
+    .setVerticalAlignment("middle");
+
+  // Interactive Period Filter Bar (Row 5)
+  sh.getRange("B5:I5")
+    .setBackground(PALETTE.latteHeader)
+    .setVerticalAlignment("middle")
+    .setBorder(true, true, true, true, false, false, PALETTE.border, SpreadsheetApp.BorderStyle.SOLID);
+
+  sh.getRange("B5")
+    .setValue("📅  SALES PERIOD FILTER")
+    .setFontColor(PALETTE.espresso)
+    .setFontWeight("bold")
+    .setFontSize(10);
+
+  sh.getRange("C5")
+    .setValue("From Date →")
+    .setHorizontalAlignment("right")
+    .setFontColor(PALETTE.textMuted)
+    .setFontWeight("bold")
+    .setFontSize(10);
+
+  sh.getRange("E5")
+    .setValue("To Date →")
+    .setHorizontalAlignment("right")
+    .setFontColor(PALETTE.textMuted)
+    .setFontWeight("bold")
+    .setFontSize(10);
+
+  const dateRule = SpreadsheetApp.newDataValidation().requireDate().setAllowInvalid(false).build();
+  const fromCell = sh.getRange("D5");
+  const toCell = sh.getRange("F5");
+
+  if (prevFromFormula) fromCell.setFormula(prevFromFormula);
+  else if (prevFromVal instanceof Date) fromCell.setValue(prevFromVal);
+  else fromCell.setFormula("=DATE(YEAR(TODAY()), MONTH(TODAY()), 1)");
+
+  if (prevToFormula) toCell.setFormula(prevToFormula);
+  else if (prevToVal instanceof Date) toCell.setValue(prevToVal);
+  else toCell.setFormula("=TODAY()");
+
+  [fromCell, toCell].forEach(function (cell) {
+    cell
+      .setDataValidation(dateRule)
+      .setNumberFormat(DATE_FMT)
+      .setBackground(PALETTE.white)
+      .setFontColor(PALETTE.espresso)
+      .setFontWeight("bold")
+      .setFontSize(11)
+      .setHorizontalAlignment("center")
+      .setBorder(true, true, true, true, false, false, PALETTE.caramel, SpreadsheetApp.BorderStyle.SOLID_MEDIUM);
+  });
+
+  sh.getRange("G5:I5")
+    .merge()
+    .setFormula("=\"Selected Span: \" & TEXT($D$5, \"mmm d, yyyy\") & \"  →  \" & TEXT($F$5, \"mmm d, yyyy\") & \"  (\" & MAX(0, $F$5 - $D$5 + 1) & \" days)\"")
+    .setFontColor(PALETTE.textMuted)
+    .setFontSize(9.5)
+    .setFontStyle("italic")
+    .setHorizontalAlignment("center");
+
+  // Helper to paint 2-column KPI Card
+  function styleCard(labelRangeA1, valRangeA1, title, formula, fmt, bg, borderCol, titleCol, valCol, valSize) {
+    const lRange = sh.getRange(labelRangeA1).merge();
+    const vRange = sh.getRange(valRangeA1).merge();
+    lRange
+      .setValue(title)
+      .setBackground(bg)
+      .setFontColor(titleCol)
+      .setFontSize(9)
+      .setFontWeight("bold")
+      .setVerticalAlignment("bottom")
+      .setHorizontalAlignment("center");
+    vRange
+      .setFormula(formula)
+      .setBackground(bg)
+      .setFontColor(valCol)
+      .setFontSize(valSize || 15)
+      .setFontWeight("bold")
+      .setVerticalAlignment("middle")
+      .setHorizontalAlignment("center");
+    if (fmt) vRange.setNumberFormat(fmt);
+
+    const cardBox = sh.getRange(lRange.getRow(), lRange.getColumn(), 2, 2);
+    cardBox.setBorder(true, true, true, true, false, false, borderCol, SpreadsheetApp.BorderStyle.SOLID);
+  }
+
+  const cond = "'Daily Summary'!$A$4:$A, \">=\"&$D$5, 'Daily Summary'!$A$4:$A, \"<=\"&$F$5";
+
+  // Row Group 1 Cards (Rows 7-8)
+  styleCard(
+    "B7:C7", "B8:C8",
+    "💰 TOTAL NET SALES (PERIOD)",
+    "=SUMIFS('Daily Summary'!$O$4:$O, " + cond + ")",
+    PESO_FMT, PALETTE.sageBg, PALETTE.sageBorder, PALETTE.sageText, PALETTE.sageText, 16
+  );
+  styleCard(
+    "D7:E7", "D8:E8",
+    "🧾 VERIFIED ORDERS",
+    "=SUMIFS('Daily Summary'!$C$4:$C, " + cond + ")",
+    INT_FMT, PALETTE.caramelTint, PALETTE.caramelBorder, "#7C4318", PALETTE.espresso, 16
+  );
+  styleCard(
+    "F7:G7", "F8:G8",
+    "📈 AVG SPEND PER ORDER",
+    "=IFERROR(B8/D8, 0)",
+    PESO_FMT, PALETTE.amberBg, PALETTE.amberBorder, PALETTE.amberText, PALETTE.amberText, 15
+  );
+  styleCard(
+    "H7:I7", "H8:I8",
+    "🏪 COUNTER POS  vs  📲 PHONE QR",
+    "=\"Counter: \" & SUMIFS('Daily Summary'!$D$4:$D, " + cond + ") & \"   |   QR: \" & SUMIFS('Daily Summary'!$E$4:$E, " + cond + ")",
+    null, PALETTE.sandBg, PALETTE.sandBorder, PALETTE.roast, PALETTE.espresso, 11.5
+  );
+
+  // Row Group 2 Cards (Rows 10-11)
+  styleCard(
+    "B10:C10", "B11:C11",
+    "💵 CASH COLLECTED",
+    "=SUMIFS('Daily Summary'!$G$4:$G, " + cond + ")",
+    PESO_FMT, PALETTE.mintBg, PALETTE.sageBorder, PALETTE.mintText, PALETTE.mintText, 14
+  );
+  styleCard(
+    "D10:E10", "D11:E11",
+    "📱 GCASH COLLECTED",
+    "=SUMIFS('Daily Summary'!$H$4:$H, " + cond + ")",
+    PESO_FMT, PALETTE.blueBg, PALETTE.blueBorder, PALETTE.blueText, PALETTE.blueText, 14
+  );
+  styleCard(
+    "F10:G10", "F11:G11",
+    "💳 MAYA & BANK / CARD",
+    "=SUMIFS('Daily Summary'!$I$4:$I, " + cond + ") + SUMIFS('Daily Summary'!$J$4:$J, " + cond + ")",
+    PESO_FMT, PALETTE.lavenderBg, PALETTE.lavenderBorder, PALETTE.lavenderText, PALETTE.lavenderText, 14
+  );
+  styleCard(
+    "H10:I10", "H11:I11",
+    "📦 TAKEOUT BOXES  •  🏷️ DISCOUNTS  •  🚫 VOIDS",
+    "=SUMIFS('Daily Summary'!$K$4:$K, " + cond + ") & \" box (₱\" & TEXT(SUMIFS('Daily Summary'!$L$4:$L, " + cond + "), \"#,##0\") & \")  |  -₱\" & TEXT(SUMIFS('Daily Summary'!$M$4:$M, " + cond + "), \"#,##0\") & \"  |  \" & SUMIFS('Daily Summary'!$F$4:$F, " + cond + ") & \" void\"",
+    null, PALETTE.peachBg, PALETTE.peachBorder, PALETTE.peachText, PALETTE.peachText, 9.5
+  );
+
+  // Quick Time-Period Comparison Table (Rows 13-21)
+  sh.getRange("B13:I13")
+    .merge()
+    .setValue("📊  AT-A-GLANCE SALES BY TIME PERIOD (AUTO-CALCULATED)")
+    .setBackground(PALETTE.espresso)
+    .setFontColor(PALETTE.creamBg)
+    .setFontSize(11)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+
+  const compHeaders = [
+    "Time Period",
+    "Date Window",
+    "Orders",
+    "Cash (₱)",
+    "GCash (₱)",
+    "Maya / Card (₱)",
+    "Avg Order (₱)",
+    "Total Net Sales (₱)"
+  ];
+  sh.getRange("B14:I14")
+    .setValues([compHeaders])
+    .setBackground(PALETTE.latteHeader)
+    .setFontColor(PALETTE.espresso)
+    .setFontWeight("bold")
+    .setFontSize(9.5)
+    .setVerticalAlignment("middle");
+  sh.getRange("B14:C14").setHorizontalAlignment("left");
+  sh.getRange("D14").setHorizontalAlignment("center");
+  sh.getRange("E14:I14").setHorizontalAlignment("right");
+
+  function periodRowFormulas(label, startExpr, endExpr, rowNum) {
+    const c = "'Daily Summary'!$A$4:$A, \">=\"&(" + startExpr + "), 'Daily Summary'!$A$4:$A, \"<=\"&(" + endExpr + ")";
+    const rangeTxt = startExpr === endExpr
+      ? "=TEXT(" + startExpr + ", \"mmm d, yyyy\")"
+      : "=TEXT(" + startExpr + ", \"mmm d\") & \" – \" & TEXT(" + endExpr + ", \"mmm d, yyyy\")";
+    return [
+      label,
+      rangeTxt,
+      "=SUMIFS('Daily Summary'!$C$4:$C, " + c + ")",
+      "=SUMIFS('Daily Summary'!$G$4:$G, " + c + ")",
+      "=SUMIFS('Daily Summary'!$H$4:$H, " + c + ")",
+      "=SUMIFS('Daily Summary'!$I$4:$I, " + c + ") + SUMIFS('Daily Summary'!$J$4:$J, " + c + ")",
+      "=IFERROR(I" + rowNum + "/D" + rowNum + ", 0)",
+      "=SUMIFS('Daily Summary'!$O$4:$O, " + c + ")"
+    ];
+  }
+
+  const periodRows = [
+    periodRowFormulas("Today", "TODAY()", "TODAY()", 15),
+    periodRowFormulas("Yesterday", "TODAY()-1", "TODAY()-1", 16),
+    periodRowFormulas("Last 7 Days", "TODAY()-6", "TODAY()", 17),
+    periodRowFormulas("This Month (MTD)", "DATE(YEAR(TODAY()), MONTH(TODAY()), 1)", "TODAY()", 18),
+    periodRowFormulas("Last Month", "DATE(YEAR(TODAY()), MONTH(TODAY())-1, 1)", "EOMONTH(TODAY(), -1)", 19),
+    periodRowFormulas("🎯 Custom Filter Above", "$D$5", "$F$5", 20),
+    [
+      "🏆 All-Time Overall",
+      "=IF(COUNTA('Daily Summary'!$A$4:$A)=0, \"No sales yet\", TEXT(MIN('Daily Summary'!$A$4:$A), \"mmm d, yyyy\") & \" – \" & TEXT(MAX('Daily Summary'!$A$4:$A), \"mmm d, yyyy\"))",
+      "=SUM('Daily Summary'!$C$4:$C)",
+      "=SUM('Daily Summary'!$G$4:$G)",
+      "=SUM('Daily Summary'!$H$4:$H)",
+      "=SUM('Daily Summary'!$I$4:$I) + SUM('Daily Summary'!$J$4:$J)",
+      "=IFERROR(I21/D21, 0)",
+      "=SUM('Daily Summary'!$O$4:$O)"
+    ]
+  ];
+
+  const pRange = sh.getRange("B15:I21");
+  pRange
+    .setValues(periodRows)
+    .setFontSize(10)
+    .setVerticalAlignment("middle")
+    .setBorder(true, true, true, true, true, true, PALETTE.border, SpreadsheetApp.BorderStyle.SOLID);
+
+  sh.getRange("B15:B21").setFontWeight("bold");
+  sh.getRange("C15:C21").setFontColor(PALETTE.textMuted).setFontSize(9.5);
+  sh.getRange("D15:D21").setNumberFormat(INT_FMT).setHorizontalAlignment("center");
+  sh.getRange("E15:I21").setNumberFormat(PESO_FMT);
+  sh.getRange("I15:I21").setFontWeight("bold").setFontColor(PALETTE.sageText);
+
+  for (let r = 15; r <= 19; r++) {
+    sh.getRange(r, 2, 1, 8).setBackground(r % 2 === 1 ? PALETTE.white : PALETTE.creamBg);
+    sh.getRange(r, 9, 1, 1).setBackground(PALETTE.sageBg);
+  }
+  sh.getRange("B20:I20").setBackground(PALETTE.caramelTint).setFontWeight("bold");
+  sh.getRange("B21:I21").setBackground(PALETTE.sageBg).setFontColor(PALETTE.sageText).setFontWeight("bold");
+
+  // Top 5 Best Sellers Snapshot (Rows 23-29)
+  sh.getRange("B23:I23")
+    .merge()
+    .setValue("🏆  TOP 5 BEST-SELLING MENU ITEMS (ALL VERIFIED SALES)")
+    .setBackground(PALETTE.espresso)
+    .setFontColor(PALETTE.creamBg)
+    .setFontSize(11)
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+
+  sh.getRange("B24:I24")
+    .setValues([["Rank", "Menu Item", "", "", "Units Sold", "Unit Share", "Gross Sales (₱)", "Revenue Share"]])
+    .setBackground(PALETTE.latteHeader)
+    .setFontColor(PALETTE.espresso)
+    .setFontWeight("bold")
+    .setFontSize(9.5)
+    .setVerticalAlignment("middle");
+  sh.getRange("C24:E24").merge();
+  sh.getRange("B24").setHorizontalAlignment("center");
+  sh.getRange("F24:I24").setHorizontalAlignment("right");
+
+  const top5 = (sortedItems || []).slice(0, 5);
+  for (let i = 0; i < 5; i++) {
+    const rowIdx = 25 + i;
+    sh.getRange(rowIdx, 3, 1, 3).merge();
+    const rowRange = sh.getRange(rowIdx, 2, 1, 8);
+    const bg = i === 0 ? PALETTE.goldRow : i === 1 ? PALETTE.silverRow : i === 2 ? PALETTE.bronzeRow : (i % 2 === 1 ? PALETTE.white : PALETTE.creamBg);
+    rowRange
+      .setBackground(bg)
+      .setVerticalAlignment("middle")
+      .setFontSize(10)
+      .setBorder(true, true, true, true, true, true, PALETTE.border, SpreadsheetApp.BorderStyle.SOLID);
+
+    if (top5[i]) {
+      const it = top5[i];
+      const medal = i === 0 ? "🥇 #1" : i === 1 ? "🥈 #2" : i === 2 ? "🥉 #3" : "#" + (i + 1);
+      const uShare = totalUnitsAll > 0 ? it.qty / totalUnitsAll : 0;
+      const rShare = totalItemRevAll > 0 ? it.rev / totalItemRevAll : 0;
+      sh.getRange(rowIdx, 2).setValue(medal).setHorizontalAlignment("center").setFontWeight("bold");
+      sh.getRange(rowIdx, 3).setValue(it.name).setFontWeight("bold");
+      sh.getRange(rowIdx, 6).setValue(it.qty).setNumberFormat(INT_FMT);
+      sh.getRange(rowIdx, 7).setValue(uShare).setNumberFormat(PCT_FMT);
+      sh.getRange(rowIdx, 8).setValue(it.rev).setNumberFormat(PESO_FMT).setFontWeight("bold").setFontColor(PALETTE.sageText);
+      sh.getRange(rowIdx, 9).setValue(rShare).setNumberFormat(PCT_FMT);
+    } else {
+      sh.getRange(rowIdx, 2).setValue("#" + (i + 1)).setHorizontalAlignment("center").setFontColor(PALETTE.textMuted);
+      sh.getRange(rowIdx, 3).setValue("Waiting for verified orders...").setFontColor(PALETTE.textMuted).setFontStyle("italic");
+      sh.getRange(rowIdx, 6).setValue(0).setNumberFormat(INT_FMT);
+      sh.getRange(rowIdx, 7).setValue(0).setNumberFormat(PCT_FMT);
+      sh.getRange(rowIdx, 8).setValue(0).setNumberFormat(PESO_FMT);
+      sh.getRange(rowIdx, 9).setValue(0).setNumberFormat(PCT_FMT);
+    }
+  }
+}
+
+/* ==========================================================================
+ * SMALL DATE & JSON UTILITIES
+ * ========================================================================== */
+
+function cleanDateStr_(val) {
+  if (!val) return "";
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, "Asia/Manila", "yyyy-MM-dd");
+  }
+  const s = String(val).trim();
+  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) {
+    const mo = ("0" + m[2]).slice(-2);
+    const dy = ("0" + m[3]).slice(-2);
+    return m[1] + "-" + mo + "-" + dy;
+  }
+  return s;
+}
+
+function dayOfWeekShort_(yr, mo, dy) {
+  if (!yr || !mo || !dy) return "";
+  const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const utc = new Date(Date.UTC(yr, mo - 1, dy));
+  return names[utc.getUTCDay()] || "";
 }
 
 function jsonOut_(obj) {
