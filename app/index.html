@@ -94,11 +94,11 @@
       </div>
 
       <aside class="ticket-sidebar">
-        <!-- Banner shown when cashier clicks "Take Cash / Edit" on an incoming QR order -->
+        <!-- Banner shown when cashier edits any order (Incoming QR or Active/Completed order) -->
         <div class="editing-qr-strip" id="editingQrStrip" style="display:none;">
           <div>
-            <strong>📲 Reviewing QR Order</strong>
-            <div style="font-size:11.5px;" id="editingQrLabel">Adjust items/discount or tap Charge</div>
+            <strong id="editingStripTitle">📲 Reviewing Order</strong>
+            <div style="font-size:11.5px;" id="editingQrLabel">Adjust items/discount or tap Save</div>
           </div>
           <button type="button" class="cancel-qr-edit-btn" id="cancelQrEditBtn">Cancel</button>
         </div>
@@ -365,9 +365,29 @@
           </div>
         </div>
 
-        <div style="background:var(--cream);padding:12px 14px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;">
-          <span style="font-weight:700;">Amount Due</span>
+        <div id="editBalanceBox" style="display:none;background:#f8fafc;border:1.5px solid var(--border);border-radius:10px;padding:10px 14px;font-size:13.5px;flex-direction:column;gap:4px;">
+          <div style="display:flex;justify-content:space-between;color:var(--text-muted);">
+            <span>Previously Paid</span>
+            <strong id="editPrevPaidVal">₱0</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;color:var(--text);">
+            <span>New Order Total</span>
+            <strong id="editNewTotalVal">₱0</strong>
+          </div>
+        </div>
+
+        <div style="background:var(--cream);padding:12px 14px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;" id="amountDueBanner">
+          <span style="font-weight:700;" id="checkoutTotalDueLabel">Amount Due</span>
           <span id="checkoutTotalDue" style="font-size:24px;font-weight:900;color:var(--espresso);">₱0.00</span>
+        </div>
+
+        <div id="editOrderStageRow" style="display:none;">
+          <label class="mod-group-title" style="display:block;">Order Stage After Saving</label>
+          <select id="editOrderStageSelect" class="customer-input" style="width:100%;">
+            <option value="preparing">☕ Preparing (In Prep Queue)</option>
+            <option value="ready">🔔 Ready (Serving / Pickup)</option>
+            <option value="completed">✅ Completed / Served</option>
+          </select>
         </div>
 
         <div>

@@ -663,12 +663,24 @@
     return { subtotal, count, boxes, takeoutFee, discount, discType, grandTotal };
   }
 
+  function isAlreadyPaidOrder(ord) {
+    return Boolean(ord && ord.status !== "pending_verification");
+  }
+
   function renderCart() {
     const strip = document.getElementById("editingQrStrip");
     if (editingQrOrder) {
       strip.style.display = "flex";
-      document.getElementById("editingQrLabel").textContent =
-        `${editingQrOrder.customerName} (${editingQrOrder.paymentMethod}${editingQrOrder.paymentRef ? " • Ref " + editingQrOrder.paymentRef : ""})`;
+      if (isAlreadyPaidOrder(editingQrOrder)) {
+        document.getElementById("editingStripTitle").textContent =
+          `✏️ Editing Order #${editingQrOrder.orderNumber || "-"} (${String(editingQrOrder.status || "").toUpperCase()})`;
+        document.getElementById("editingQrLabel").textContent =
+          `${editingQrOrder.customerName} • Previously Paid ${formatPHP(editingQrOrder.total)} (${editingQrOrder.paymentMethod || "Cash"})`;
+      } else {
+        document.getElementById("editingStripTitle").textContent = "📲 Reviewing QR Order";
+        document.getElementById("editingQrLabel").textContent =
+          `${editingQrOrder.customerName} (${editingQrOrder.paymentMethod}${editingQrOrder.paymentRef ? " • Ref " + editingQrOrder.paymentRef : ""})`;
+      }
     } else {
       strip.style.display = "none";
     }
@@ -752,6 +764,16 @@
     chargeBtn.disabled = cart.length === 0;
     if (cart.length === 0) {
       chargeBtn.textContent = "Charge ₱0";
+    } else if (editingQrOrder && isAlreadyPaidOrder(editingQrOrder)) {
+      const prevPaid = Number(editingQrOrder.total) || 0;
+      const diff = grandTotal - prevPaid;
+      if (Math.abs(diff) < 0.005) {
+        chargeBtn.textContent = `✅ Save Changes (${formatPHP(grandTotal)})`;
+      } else if (diff > 0) {
+        chargeBtn.textContent = `Update & Collect +${formatPHP(diff)}`;
+      } else {
+        chargeBtn.textContent = `Update & Refund ${formatPHP(Math.abs(diff))}`;
+      }
     } else if (editingQrOrder) {
       chargeBtn.textContent = `Verify & Charge ${formatPHP(grandTotal)}`;
     } else {
@@ -793,8 +815,60 @@
     renderCart();
   });
 
+  // Shared helper: Load ANY order (Unpaid QR, Preparing, Ready, or Completed/Served) into Register for editing
+  function loadOrderIntoCart(ord) {
+    editingQrOrder = ord;
+    takeoutBoxesManual = false;
+    cart = (ord.items || []).map((it) => ({
+      sig: `${it.itemId || it.name}::${(it.mods || []).join("|")}::${it.note || ""}`,
+      itemId: it.itemId || "",
+      category: it.category || "",
+      name: it.name,
+      unitPrice: Number(it.unitPrice) || 0,
+      mods: it.mods ? [...it.mods] : [],
+      note: it.note || "",
+      qty: Number(it.qty) || 1
+    }));
+    document.getElementById("customerNameInput").value = ord.customerName || "";
+
+    if (ord.orderType === "Takeout") {
+      if (isAlreadyPaidOrder(ord)) {
+        const savedBoxes = typeof ord.takeoutBoxes === "number"
+          ? ord.takeoutBoxes
+          : (ord.takeoutFee ? Math.round(ord.takeoutFee / BOX_UNIT_PRICE) : 0);
+        takeoutBoxes = savedBoxes;
+        takeoutBoxesManual = true;
+      } else if (typeof ord.takeoutBoxes === "number" && ord.takeoutBoxes > 0) {
+        takeoutBoxes = ord.takeoutBoxes;
+        takeoutBoxesManual = true;
+      }
+    }
+    setOrderTypeUI(ord.orderType === "Takeout" ? "Takeout" : "Dine-In");
+
+    const savedDiscType = ord.discountType || "none";
+    const discSelect = document.getElementById("discountSelect");
+    discSelect.value = ["none", "sc_pwd", "promo10", "custom"].includes(savedDiscType) ? savedDiscType : "none";
+    if (discSelect.value === "custom") {
+      document.getElementById("customDiscountRow").style.display = "block";
+      document.getElementById("customDiscountInput").value = Number(ord.discount) || 0;
+    } else {
+      document.getElementById("customDiscountRow").style.display = "none";
+      document.getElementById("customDiscountInput").value = "";
+    }
+    renderCart();
+  }
+
   // Checkout Modal
-  function refreshCheckoutTotalsAfterBoxChange() {
+  function getAmountToCollectNow() {
+    const { grandTotal } = calculateTotals();
+    if (editingQrOrder && isAlreadyPaidOrder(editingQrOrder)) {
+      const prevPaid = Number(editingQrOrder.total) || 0;
+      return grandTotal - prevPaid; // positive = collect more, 0 = even swap, negative = refund
+    }
+    return grandTotal;
+  }
+
+  function syncCheckoutBalanceUI() {
     const { boxes, takeoutFee, grandTotal } = calculateTotals();
     const chkRow = document.getElementById("checkoutTakeoutBoxRow");
     if (orderType === "Takeout") {
@@ -804,37 +878,89 @@
     } else {
       chkRow.style.display = "none";
     }
-    document.getElementById("checkoutTotalDue").textContent = formatPHP(grandTotal);
-    buildQuickCashButtons(grandTotal);
-    document.getElementById("cashTenderedInput").value = Math.ceil(grandTotal);
-    updateChangeBanner();
+
+    const editBox = document.getElementById("editBalanceBox");
+    const stageRow = document.getElementById("editOrderStageRow");
+    const dueLabel = document.getElementById("checkoutTotalDueLabel");
+    const dueVal = document.getElementById("checkoutTotalDue");
+    const dueBanner = document.getElementById("amountDueBanner");
+
+    if (editingQrOrder && isAlreadyPaidOrder(editingQrOrder)) {
+      const prevPaid = Number(editingQrOrder.total) || 0;
+      const diff = grandTotal - prevPaid;
+      editBox.style.display = "flex";
+      stageRow.style.display = "block";
+      document.getElementById("editPrevPaidVal").textContent = `${formatPHP(prevPaid)} (${editingQrOrder.paymentMethod || "Cash"})`;
+      document.getElementById("editNewTotalVal").textContent = formatPHP(grandTotal);
+
+      if (Math.abs(diff) < 0.005) {
+        dueBanner.style.background = "var(--green-bg)";
+        dueLabel.textContent = "Balance Difference";
+        dueVal.style.color = "var(--green)";
+        dueVal.textContent = "₱0 (No Extra Charge)";
+      } else if (diff > 0) {
+        dueBanner.style.background = "var(--amber-bg)";
+        dueLabel.textContent = "Additional Amount to Collect";
+        dueVal.style.color = "var(--espresso)";
+        dueVal.textContent = "+" + formatPHP(diff);
+      } else {
+        dueBanner.style.background = "var(--green-bg)";
+        dueLabel.textContent = "Refund / Change Back to Customer";
+        dueVal.style.color = "var(--green)";
+        dueVal.textContent = formatPHP(Math.abs(diff));
+      }
+
+      const toCollect = Math.max(0, diff);
+      buildQuickCashButtons(toCollect);
+      document.getElementById("cashTenderedInput").value = Math.ceil(toCollect);
+    } else {
+      editBox.style.display = "none";
+      stageRow.style.display = "none";
+      dueBanner.style.background = "var(--cream)";
+      dueLabel.textContent = "Amount Due";
+      dueVal.style.color = "var(--espresso)";
+      dueVal.textContent = formatPHP(grandTotal);
+      buildQuickCashButtons(grandTotal);
+      document.getElementById("cashTenderedInput").value = Math.ceil(grandTotal);
+    }
+    selectPayMethod(selectedPayMethod);
+  }
+
+  function refreshCheckoutTotalsAfterBoxChange() {
+    syncCheckoutBalanceUI();
   }
 
   function openCheckoutModal(preferredMethod) {
     if (cart.length === 0) return;
     syncDefaultTakeoutBoxes();
     renderCart();
-    const { boxes, takeoutFee, grandTotal } = calculateTotals();
-    document.getElementById("checkoutModalHeading").textContent = editingQrOrder
+
+    const paidEdit = editingQrOrder && isAlreadyPaidOrder(editingQrOrder);
+    document.getElementById("checkoutModalHeading").textContent = paidEdit
+      ? `Save Edited Order #${editingQrOrder.orderNumber || "-"}`
+      : editingQrOrder
       ? "Collect Counter Payment (QR Order)"
       : "Checkout Order";
     document.getElementById("checkoutCustomerInput").value = document.getElementById("customerNameInput").value.trim();
-    document.getElementById("checkoutTotalDue").textContent = formatPHP(grandTotal);
-    document.getElementById("payRefInput").value = "";
+    document.getElementById("payRefInput").value = editingQrOrder ? editingQrOrder.paymentRef || "" : "";
 
-    const chkRow = document.getElementById("checkoutTakeoutBoxRow");
-    if (orderType === "Takeout") {
-      chkRow.style.display = "flex";
-      document.getElementById("chkBoxCount").textContent = boxes;
-      document.getElementById("chkBoxFeePreview").textContent = "+" + formatPHP(takeoutFee);
-    } else {
-      chkRow.style.display = "none";
+    if (paidEdit) {
+      const oldQty = (editingQrOrder.items || []).reduce((s, i) => s + (Number(i.qty) || 0), 0);
+      const newQty = cart.reduce((s, i) => s + (Number(i.qty) || 0), 0);
+      const defaultStage = (editingQrOrder.status === "completed" || editingQrOrder.status === "ready") && newQty > oldQty
+        ? "preparing"
+        : (editingQrOrder.status || "preparing");
+      document.getElementById("editOrderStageSelect").value =
+        ["preparing", "ready", "completed"].includes(defaultStage) ? defaultStage : "preparing";
     }
 
-    selectPayMethod(preferredMethod || "Cash");
-    buildQuickCashButtons(grandTotal);
-    document.getElementById("cashTenderedInput").value = Math.ceil(grandTotal);
-    updateChangeBanner();
+    const validMethods = ["Cash", "GCash", "Maya", "Bank / Card"];
+    const initMethod = paidEdit && validMethods.includes(editingQrOrder.paymentMethod)
+      ? editingQrOrder.paymentMethod
+      : (preferredMethod || "Cash");
+    selectedPayMethod = initMethod;
+
+    syncCheckoutBalanceUI();
     document.getElementById("checkoutModal").classList.add("open");
     setTimeout(() => {
       const custField = document.getElementById("checkoutCustomerInput");
@@ -849,8 +975,10 @@
     document.querySelectorAll(".pay-btn").forEach((b) => {
       b.classList.toggle("selected", b.dataset.pay === method);
     });
-    document.getElementById("cashSection").style.display = method === "Cash" ? "block" : "none";
-    document.getElementById("refSection").style.display = method === "Cash" ? "none" : "block";
+    const collectNow = getAmountToCollectNow();
+    const needsMoneyCollection = collectNow > 0.005;
+    document.getElementById("cashSection").style.display = method === "Cash" && needsMoneyCollection ? "block" : "none";
+    document.getElementById("refSection").style.display = method !== "Cash" && needsMoneyCollection ? "block" : "none";
     updateChangeBanner();
   }
 
@@ -875,14 +1003,24 @@
   }
 
   function updateChangeBanner() {
-    const { grandTotal } = calculateTotals();
+    const collectNow = getAmountToCollectNow();
     const completeBtn = document.getElementById("completeSaleBtn");
-    if (selectedPayMethod !== "Cash") {
+    const paidEdit = editingQrOrder && isAlreadyPaidOrder(editingQrOrder);
+
+    if (paidEdit) {
+      completeBtn.textContent = collectNow < -0.005
+        ? `✅ Confirm Refund (${formatPHP(Math.abs(collectNow))}) & Save`
+        : "✅ Save Updated Order";
+    } else {
+      completeBtn.textContent = "✅ Confirm & Queue Order";
+    }
+
+    if (selectedPayMethod !== "Cash" || collectNow <= 0.005) {
       completeBtn.disabled = false;
       return;
     }
     const tendered = Number(document.getElementById("cashTenderedInput").value) || 0;
-    const diff = tendered - grandTotal;
+    const diff = tendered - collectNow;
     const banner = document.getElementById("changeBanner");
     const val = document.getElementById("changeDueValue");
     if (diff >= -0.005) {
@@ -920,11 +1058,17 @@
     const rawName = document.getElementById("checkoutCustomerInput").value.trim();
     const customerName = rawName || `Walk-in #${seqNum}`;
     const { subtotal, boxes, takeoutFee, discount, discType, grandTotal } = calculateTotals();
-    const tendered = selectedPayMethod === "Cash" ? Number(document.getElementById("cashTenderedInput").value) || grandTotal : grandTotal;
-    const change = selectedPayMethod === "Cash" ? Math.max(0, tendered - grandTotal) : 0;
+    const collectNow = getAmountToCollectNow();
+    const rawTendered = Number(document.getElementById("cashTenderedInput").value) || 0;
+    const change = selectedPayMethod === "Cash" && collectNow > 0.005 ? Math.max(0, rawTendered - collectNow) : 0;
+    const tendered = selectedPayMethod === "Cash" ? grandTotal + change : grandTotal;
 
     if (editingQrOrder) {
-      // Update existing incoming QR order and move it into Preparing!
+      const paidEdit = isAlreadyPaidOrder(editingQrOrder);
+      const nextStatus = paidEdit
+        ? (document.getElementById("editOrderStageSelect").value || editingQrOrder.status || "preparing")
+        : "preparing";
+
       const updated = Object.assign({}, editingQrOrder, {
         orderNumber: seqNum,
         customerName,
@@ -940,8 +1084,8 @@
         paymentRef: document.getElementById("payRefInput").value.trim(),
         cashTendered: tendered,
         changeDue: change,
-        status: "preparing",
-        verifiedAt: new Date().toISOString(),
+        status: nextStatus,
+        verifiedAt: editingQrOrder.verifiedAt || new Date().toISOString(),
         dateStr: editingQrOrder.dateStr || localDateStr(new Date())
       });
       const idx = orders.findIndex((x) => x.id === updated.id);
@@ -1065,35 +1209,11 @@
         `;
       }).join("");
 
-      function loadQrOrderIntoCart(ord) {
-        editingQrOrder = ord;
-        takeoutBoxesManual = false;
-        cart = (ord.items || []).map((it) => ({
-          sig: `${it.itemId || it.name}::${(it.mods || []).join("|")}::${it.note || ""}`,
-          itemId: it.itemId || "",
-          category: it.category || "",
-          name: it.name,
-          unitPrice: Number(it.unitPrice) || 0,
-          mods: it.mods || [],
-          note: it.note || "",
-          qty: Number(it.qty) || 1
-        }));
-        document.getElementById("customerNameInput").value = ord.customerName || "";
-        if (typeof ord.takeoutBoxes === "number" && ord.takeoutBoxes > 0) {
-          takeoutBoxes = ord.takeoutBoxes;
-          takeoutBoxesManual = true;
-        }
-        setOrderTypeUI(ord.orderType === "Takeout" ? "Takeout" : "Dine-In");
-        document.getElementById("discountSelect").value = "none";
-        document.getElementById("customDiscountRow").style.display = "none";
-        renderCart();
-      }
-
       incGrid.querySelectorAll("button[data-qrpay]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const ord = orders.find((x) => x.id === btn.dataset.qrpay);
           if (!ord) return;
-          loadQrOrderIntoCart(ord);
+          loadOrderIntoCart(ord);
           openCheckoutModal("Cash");
         });
       });
@@ -1102,7 +1222,7 @@
         btn.addEventListener("click", () => {
           const ord = orders.find((x) => x.id === btn.dataset.qredit);
           if (!ord) return;
-          loadQrOrderIntoCart(ord);
+          loadOrderIntoCart(ord);
           switchToTab("register");
         });
       });
@@ -1157,12 +1277,26 @@
 
       let actionButtons = "";
       if (o.status === "preparing") {
-        actionButtons = `<button class="btn-status btn-ready" data-oid="${o.id}" data-next="ready">🔔 Mark Ready</button>
-                         <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✓ Served</button>`;
+        actionButtons = `
+          <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
+            <div style="display:flex;gap:6px;">
+              <button class="btn-status btn-ready" data-oid="${o.id}" data-next="ready">🔔 Mark Ready</button>
+              <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✓ Served</button>
+            </div>
+            <button class="btn-secondary" style="width:100%;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
+          </div>`;
       } else if (o.status === "ready") {
-        actionButtons = `<button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✅ Complete / Served</button>`;
+        actionButtons = `
+          <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
+            <button class="btn-status btn-complete" style="width:100%;" data-oid="${o.id}" data-next="completed">✅ Complete / Served</button>
+            <button class="btn-secondary" style="width:100%;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
+          </div>`;
       } else {
-        actionButtons = `<button class="btn-secondary" style="width:100%;min-height:38px;padding:6px;" data-oid="${o.id}" data-next="preparing">↩ Reopen Order</button>`;
+        actionButtons = `
+          <div style="display:flex;gap:6px;width:100%;">
+            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-oid="${o.id}" data-next="preparing">↩ Reopen</button>
+            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
+          </div>`;
       }
 
       return `
@@ -1192,6 +1326,15 @@
         saveOrders();
         if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
         renderOrders();
+      });
+    });
+
+    grid.querySelectorAll("button[data-editord]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ord = orders.find((x) => x.id === btn.dataset.editord);
+        if (!ord) return;
+        loadOrderIntoCart(ord);
+        switchToTab("register");
       });
     });
   }
@@ -1252,11 +1395,23 @@
             <td>${escapeHtml(o.paymentMethod)}${o.paymentRef ? ` (${escapeHtml(o.paymentRef)})` : ""}</td>
             <td><strong>${formatPHP(o.total)}</strong></td>
             <td>
-              ${voided ? escapeHtml(o.status) : `<button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--red);" data-void="${o.id}">Void</button>`}
+              ${voided ? escapeHtml(o.status) : `<div style="display:flex;gap:6px;">
+                <button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;" data-salesedit="${o.id}">✏️ Edit</button>
+                <button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--red);" data-void="${o.id}">Void</button>
+              </div>`}
             </td>
           </tr>`;
         }).join("")
       : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">No transactions for this date.</td></tr>`;
+
+    document.querySelectorAll("button[data-salesedit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ord = orders.find((x) => x.id === btn.dataset.salesedit);
+        if (!ord) return;
+        loadOrderIntoCart(ord);
+        switchToTab("register");
+      });
+    });
 
     document.querySelectorAll("button[data-void]").forEach((btn) => {
       btn.addEventListener("click", () => {
