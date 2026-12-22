@@ -437,7 +437,7 @@
   const clearSearchBtn = document.getElementById("clearSearchBtn");
   searchInput.addEventListener("input", () => {
     searchQuery = searchInput.value;
-    clearSearchBtn.style.display = searchQuery ? "block" : "none";
+    clearSearchBtn.style.display = searchQuery ? "inline-flex" : "none";
     renderMenuGrid();
   });
   clearSearchBtn.addEventListener("click", () => {
@@ -1058,7 +1058,7 @@
               <button class="btn-status btn-ready" style="width:100%;font-size:14.5px;" data-qrpay="${o.id}" title="Collect Cash, GCash, Maya, or Card at counter & start prep">✅ Receive Payment</button>
               <div style="display:flex;gap:6px;">
                 <button class="btn-status btn-complete" style="flex:1;" data-qredit="${o.id}" title="Open in Register to edit items or apply Senior/PWD discount">✏️ Edit / Add Discount</button>
-                <button class="btn-secondary" style="min-height:42px;padding:8px 14px;color:var(--red);border-color:var(--red);" data-qrdecline="${o.id}" title="Decline / Cancel order">✕</button>
+                <button class="btn-secondary" style="min-height:42px;width:42px;padding:0;display:inline-flex;align-items:center;justify-content:center;color:var(--red);border-color:var(--red);" data-qrdecline="${o.id}" title="Decline / Cancel order" aria-label="Decline"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
               </div>
             </div>
           </div>

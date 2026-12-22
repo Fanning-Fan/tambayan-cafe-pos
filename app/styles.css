@@ -201,6 +201,11 @@ input, textarea, select {
   color: #fff;
   width: 36px;
   height: 36px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   border-radius: 10px;
   font-size: 15px;
   cursor: pointer;
@@ -344,6 +349,11 @@ input, textarea, select {
   color: var(--text);
   width: 26px;
   height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   border-radius: 50%;
   cursor: pointer;
   font-weight: 700;
@@ -577,6 +587,11 @@ input, textarea, select {
 .qty-btn {
   width: 34px;
   height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: #fff;
@@ -957,6 +972,12 @@ th {
   color: #fff;
   width: 34px;
   height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  flex-shrink: 0;
   border-radius: 50%;
   font-size: 18px;
   cursor: pointer;

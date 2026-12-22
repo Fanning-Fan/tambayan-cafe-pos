@@ -236,6 +236,8 @@
     .add-wish-btn {
       width: 36px;
       height: 36px;
+      padding: 0;
+      line-height: 1;
       border-radius: 50%;
       border: 1.5px solid var(--border);
       background: var(--cream);
@@ -243,7 +245,7 @@
       font-size: 19px;
       font-weight: 800;
       cursor: pointer;
-      display: flex;
+      display: inline-flex;
       align-items: center;
       justify-content: center;
     }
@@ -311,6 +313,12 @@
       color: #fff;
       width: 34px;
       height: 34px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
+      flex-shrink: 0;
       border-radius: 50%;
       font-size: 19px;
       cursor: pointer;
@@ -342,6 +350,11 @@
     .qty-mini button {
       min-width: 32px;
       height: 32px;
+      padding: 0 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
       border-radius: 8px;
       border: 1px solid var(--border);
       background: var(--cream);
@@ -533,7 +546,7 @@
     <div class="sheet-box">
       <div class="sheet-head">
         <div style="font-weight:800;font-size:17px;" id="custModTitle">Customize Item</div>
-        <button class="sheet-close" id="closeCustModBtn">&times;</button>
+        <button class="sheet-close" id="closeCustModBtn" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
       </div>
       <div class="sheet-body" id="custModBody" style="display:flex;flex-direction:column;gap:14px;"></div>
       <div class="sheet-foot">
@@ -550,7 +563,7 @@
           <div style="font-weight:800;font-size:17px;" id="cartSheetTitle">Your Order</div>
           <div style="font-size:12px;opacity:0.84;" id="cartSheetSubtitle">Review items &amp; submit to counter</div>
         </div>
-        <button class="sheet-close" id="closeWishSheet">&times;</button>
+        <button class="sheet-close" id="closeWishSheet" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
       </div>
 
       <div class="sheet-body">
@@ -621,7 +634,7 @@
           <div style="font-weight:800;font-size:17px;">Live Order Status</div>
           <div style="font-size:12px;opacity:0.84;" id="trackerOrderMeta">Tambayan Cafe</div>
         </div>
-        <button class="sheet-close" id="closeTrackerSheet">&times;</button>
+        <button class="sheet-close" id="closeTrackerSheet" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
       </div>
       <div class="sheet-body" id="trackerBody"></div>
       <div class="sheet-foot">
