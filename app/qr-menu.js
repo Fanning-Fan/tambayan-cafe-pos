@@ -655,13 +655,22 @@
     const s3Done = st === "ready" || st === "completed";
 
     const itemsHtml = (o.items || []).map((it) => {
+      const qty = Math.max(1, Number(it.qty) || 1);
+      const servedQty = typeof it.servedQty === "number"
+        ? Math.max(0, Math.min(qty, Math.floor(it.servedQty)))
+        : (it.served ? qty : 0);
+      const servedTag = servedQty >= qty
+        ? `<span style="display:inline-block;margin-left:6px;font-size:11px;font-weight:800;padding:1px 7px;border-radius:999px;background:var(--green-bg);color:var(--green);">✓ Served</span>`
+        : servedQty > 0
+        ? `<span style="display:inline-block;margin-left:6px;font-size:11px;font-weight:800;padding:1px 7px;border-radius:999px;background:var(--amber-bg);color:#854d0e;">${servedQty}/${qty} Served</span>`
+        : "";
       const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(" • ");
       return `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--border);font-size:14px;">
         <div>
-          <strong>${it.qty}x ${escapeHtml(it.name)}</strong>
+          <strong>${qty}x ${escapeHtml(it.name)}</strong>${servedTag}
           ${mods ? `<div style="font-size:12px;color:var(--muted);">${escapeHtml(mods)}</div>` : ""}
         </div>
-        <span style="font-weight:700;">${formatPHP(it.unitPrice * it.qty)}</span>
+        <span style="font-weight:700;">${formatPHP(it.unitPrice * qty)}</span>
       </div>`;
     }).join("");
 

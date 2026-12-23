@@ -156,23 +156,84 @@
   }
 
   function loadLocalStoreConfig() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.STORE_CFG);
-      if (raw) return JSON.parse(raw);
-    } catch (e) {}
-    return {
+    const defaults = {
       qrOrderingOpen: true,
       requirePin: false,
+      requireCustomerName: true,
       ewalletLabel: "GCash / QR Ph",
       ewalletAccountName: "Tambayan Cafe",
       ewalletNumber: "",
       ewalletQrDataUrl: "",
       addonPresets: []
     };
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.STORE_CFG);
+      if (raw) return Object.assign({}, defaults, JSON.parse(raw));
+    } catch (e) {}
+    return defaults;
   }
 
   function saveLocalStoreConfig() {
     localStorage.setItem(STORAGE_KEYS.STORE_CFG, JSON.stringify(storeConfig));
+  }
+
+  function isCustomerNameRequired() {
+    return storeConfig.requireCustomerName !== false;
+  }
+
+  function clearCustomerNameValidationError() {
+    const chkInput = document.getElementById("checkoutCustomerInput");
+    const regInput = document.getElementById("customerNameInput");
+    const errBox = document.getElementById("checkoutCustomerError");
+    if (chkInput) chkInput.classList.remove("input-error");
+    if (regInput) regInput.classList.remove("input-error");
+    if (errBox) errBox.style.display = "none";
+  }
+
+  function updateCustomerNameRequirementUI() {
+    const required = isCustomerNameRequired();
+    const regInput = document.getElementById("customerNameInput");
+    if (regInput) {
+      regInput.placeholder = required
+        ? "Customer Name * (Required — ask customer)"
+        : "Customer Name (Optional, e.g. Juan)";
+    }
+
+    const chkLabel = document.getElementById("checkoutCustomerLabel");
+    const chkInput = document.getElementById("checkoutCustomerInput");
+    if (chkLabel) {
+      chkLabel.textContent = required
+        ? "Customer Name * (Required — Ask Customer)"
+        : "Customer Name (Optional — defaults to Walk-in #)";
+    }
+    if (chkInput) {
+      chkInput.placeholder = required
+        ? "Ask & enter customer name (e.g. Maria)"
+        : "Optional (defaults to Walk-in # if blank)";
+    }
+    if (!required) {
+      clearCustomerNameValidationError();
+    }
+
+    const badge = document.getElementById("requireCustNameBadge");
+    const hint = document.getElementById("requireCustNameHint");
+    const toggleBtn = document.getElementById("toggleRequireCustNameBtn");
+    if (badge) {
+      badge.textContent = required ? "🟢 REQUIRED: ON" : "⚪ OPTIONAL: OFF";
+      badge.className = required ? "pill ready" : "pill completed";
+    }
+    if (hint) {
+      hint.textContent = required
+        ? "Cashier must ask and enter the customer's name before confirming an order (prevents unnamed Walk-in tickets)."
+        : "Mandatory customer name is currently OFF — cashier can leave the name blank to default to Walk-in #.";
+    }
+    if (toggleBtn) {
+      toggleBtn.textContent = required
+        ? "Turn Off Mandatory Name"
+        : "Turn On Mandatory Name";
+      toggleBtn.classList.toggle("is-on", required);
+      toggleBtn.classList.toggle("is-off", !required);
+    }
   }
 
   function nextOrderNumber() {
@@ -1159,7 +1220,8 @@
         mods: allMods,
         unitPrice,
         note,
-        qty: pendingQty
+        qty: pendingQty,
+        servedQty: Math.min(pendingQty, Number(cart[editingCartIdx].servedQty) || 0)
       });
       syncDefaultTakeoutBoxes();
       renderCart();
@@ -1195,7 +1257,8 @@
         unitPrice,
         mods: allMods,
         note: note || "",
-        qty
+        qty,
+        servedQty: 0
       });
     }
     syncDefaultTakeoutBoxes();
@@ -1298,7 +1361,11 @@
           else if (act === "inc5") cart[idx].qty += 5;
           else if (act === "dec") {
             cart[idx].qty -= 1;
-            if (cart[idx].qty <= 0) cart.splice(idx, 1);
+            if (cart[idx].qty <= 0) {
+              cart.splice(idx, 1);
+            } else if (typeof cart[idx].servedQty === "number") {
+              cart[idx].servedQty = Math.min(cart[idx].servedQty, cart[idx].qty);
+            }
           } else if (act === "note") {
             const updated = prompt(`Special note for ${cart[idx].name}:`, cart[idx].note || "");
             if (updated !== null) cart[idx].note = updated.trim();
@@ -1429,6 +1496,11 @@
         : Math.max(0, unitPrice - customSum - stdModPrice);
       const allMods = it.mods ? [...it.mods] : [...baseMods, ...customExtras.map(formatCustomExtraLabel)];
 
+      const lineQty = Number(it.qty) || 1;
+      const priorServed = typeof it.servedQty === "number"
+        ? Math.max(0, Math.min(lineQty, Math.floor(it.servedQty)))
+        : (it.served ? lineQty : 0);
+
       return {
         sig: `${it.itemId || it.name}::${allMods.join("|")}::${it.note || ""}`,
         itemId: it.itemId || (catalogMatch ? catalogMatch.id : ""),
@@ -1441,7 +1513,9 @@
         unitPrice,
         mods: allMods,
         note: it.note || "",
-        qty: Number(it.qty) || 1
+        qty: lineQty,
+        servedQty: priorServed,
+        served: priorServed >= lineQty
       };
     });
     document.getElementById("customerNameInput").value = ord.customerName || "";
@@ -1558,6 +1632,8 @@
       : "Checkout Order";
     document.getElementById("checkoutCustomerInput").value = document.getElementById("customerNameInput").value.trim();
     document.getElementById("payRefInput").value = editingQrOrder ? editingQrOrder.paymentRef || "" : "";
+    updateCustomerNameRequirementUI();
+    clearCustomerNameValidationError();
 
     if (paidEdit) {
       const oldQty = (editingQrOrder.items || []).reduce((s, i) => s + (Number(i.qty) || 0), 0);
@@ -1663,14 +1739,30 @@
     }
   }
 
+  document.getElementById("customerNameInput").addEventListener("input", () => {
+    clearCustomerNameValidationError();
+  });
+  document.getElementById("checkoutCustomerInput").addEventListener("input", (e) => {
+    document.getElementById("customerNameInput").value = e.target.value;
+    clearCustomerNameValidationError();
+  });
+
   document.getElementById("cashTenderedInput").addEventListener("input", updateChangeBanner);
   document.getElementById("closeCheckoutModal").addEventListener("click", dismissCheckoutModal);
   document.getElementById("cancelCheckoutBtn").addEventListener("click", dismissCheckoutModal);
 
   document.getElementById("completeSaleBtn").addEventListener("click", () => {
     if (cart.length === 0) return;
-    const seqNum = editingQrOrder && editingQrOrder.orderNumber ? editingQrOrder.orderNumber : nextOrderNumber();
     const rawName = document.getElementById("checkoutCustomerInput").value.trim();
+    if (isCustomerNameRequired() && !rawName) {
+      const chkInput = document.getElementById("checkoutCustomerInput");
+      const errBox = document.getElementById("checkoutCustomerError");
+      chkInput.classList.add("input-error");
+      if (errBox) errBox.style.display = "block";
+      chkInput.focus();
+      return;
+    }
+    const seqNum = editingQrOrder && editingQrOrder.orderNumber ? editingQrOrder.orderNumber : nextOrderNumber();
     const customerName = rawName || `Walk-in #${seqNum}`;
     const { subtotal, boxes, takeoutFee, discount, discType, grandTotal } = calculateTotals();
     const collectNow = getAmountToCollectNow();
@@ -1773,6 +1865,60 @@
     } else {
       banner.style.display = "none";
     }
+  }
+
+  // Per-Item Serving Checklist Helpers
+  function getItemServedQty(it) {
+    const qty = Math.max(1, Number(it && it.qty) || 1);
+    if (it && typeof it.servedQty === "number") {
+      return Math.max(0, Math.min(qty, Math.floor(it.servedQty)));
+    }
+    return it && it.served ? qty : 0;
+  }
+
+  function getOrderServeStats(ord) {
+    const list = Array.isArray(ord && ord.items) ? ord.items : [];
+    let totalUnits = 0;
+    let servedUnits = 0;
+    list.forEach((it) => {
+      const q = Math.max(1, Number(it.qty) || 1);
+      totalUnits += q;
+      servedUnits += getItemServedQty(it);
+    });
+    return {
+      totalUnits,
+      servedUnits,
+      missingUnits: Math.max(0, totalUnits - servedUnits),
+      allServed: totalUnits > 0 && servedUnits >= totalUnits
+    };
+  }
+
+  function updateOrderItemServed(orderId, itemIdx, nextServedQty) {
+    const ord = orders.find((x) => x.id === orderId);
+    if (!ord || !Array.isArray(ord.items) || !ord.items[itemIdx]) return;
+    const it = ord.items[itemIdx];
+    const qty = Math.max(1, Number(it.qty) || 1);
+    const clamped = Math.max(0, Math.min(qty, Math.floor(Number(nextServedQty) || 0)));
+    it.servedQty = clamped;
+    it.served = clamped >= qty;
+    ord.updatedAt = new Date().toISOString();
+    saveOrders();
+    if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
+    renderOrders();
+  }
+
+  function setAllOrderItemsServed(orderId, markServed) {
+    const ord = orders.find((x) => x.id === orderId);
+    if (!ord || !Array.isArray(ord.items)) return;
+    ord.items.forEach((it) => {
+      const qty = Math.max(1, Number(it.qty) || 1);
+      it.servedQty = markServed ? qty : 0;
+      it.served = Boolean(markServed);
+    });
+    ord.updatedAt = new Date().toISOString();
+    saveOrders();
+    if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
+    renderOrders();
   }
 
   document.getElementById("toggleCompletedOrdersBtn").addEventListener("click", (e) => {
@@ -1887,10 +2033,72 @@
       const spotText = o.spotNote ? ` • Spot: ${o.spotNote}` : "";
       const qrBadge = o.source === "qr" ? "📲 " : "";
       const boxCount = o.takeoutBoxes || (o.takeoutFee ? Math.round(o.takeoutFee / BOX_UNIT_PRICE) : 0);
-      const itemsHtml = (o.items || []).map((it) => {
+
+      const stats = getOrderServeStats(o);
+      const headerCls = stats.allServed
+        ? "order-checklist-header all-served"
+        : stats.servedUnits > 0
+        ? "order-checklist-header partial"
+        : "order-checklist-header";
+      const headerText = stats.allServed
+        ? `✅ All ${stats.totalUnits} ${stats.totalUnits === 1 ? "item" : "items"} served`
+        : stats.servedUnits > 0
+        ? `🍽️ Served ${stats.servedUnits} / ${stats.totalUnits} • ${stats.missingUnits} missing`
+        : `📋 Served 0 / ${stats.totalUnits} • Tap items as served`;
+      const toggleAllHtml = stats.totalUnits > 0
+        ? `<button type="button" class="checklist-toggle-all-btn" data-checkall="${o.id}" data-mark="${stats.allServed ? "0" : "1"}">${stats.allServed ? "Uncheck All" : "Check All"}</button>`
+        : "";
+      const checklistHeaderHtml = stats.totalUnits > 0
+        ? `<div class="${headerCls}"><span>${headerText}</span>${toggleAllHtml}</div>`
+        : "";
+
+      const itemsHtml = checklistHeaderHtml + (o.items || []).map((it, idx) => {
+        const qty = Math.max(1, Number(it.qty) || 1);
+        const servedQty = getItemServedQty(it);
+        const missingQty = Math.max(0, qty - servedQty);
+        const isFullyServed = servedQty >= qty;
+        const isPartial = servedQty > 0 && servedQty < qty;
+        const rowStateCls = isFullyServed
+          ? "is-served"
+          : isPartial
+          ? "is-partial"
+          : stats.servedUnits > 0
+          ? "is-missing"
+          : "";
+        const boxMark = isFullyServed ? "✓" : isPartial ? "–" : "";
         const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(", ");
-        return `<div><strong>${it.qty}x ${escapeHtml(it.name)}</strong>${mods ? `<div style="font-size:12px;color:var(--text-muted);">${escapeHtml(mods)}</div>` : ""}</div>`;
-      }).join("") + (o.takeoutFee > 0 ? `<div style="font-size:12.5px;color:var(--caramel-dark);font-weight:700;">📦 Takeout Boxes (${boxCount} × ₱${BOX_UNIT_PRICE}: +${formatPHP(o.takeoutFee)})</div>` : "");
+
+        let statusTagHtml = "";
+        if (isFullyServed) {
+          statusTagHtml = `<span class="checklist-status-tag served">✓ Served</span>`;
+        } else if (isPartial) {
+          statusTagHtml = `<span class="checklist-status-tag missing">${servedQty} served • ${missingQty} missing</span>`;
+        } else if (stats.servedUnits > 0) {
+          statusTagHtml = `<span class="checklist-status-tag missing">⏳ ${qty > 1 ? `${qty} missing` : "Missing"}</span>`;
+        }
+
+        const stepperHtml = qty > 1
+          ? `<div class="checklist-stepper">
+              <button type="button" class="checklist-step-btn" data-stepoid="${o.id}" data-stepidx="${idx}" data-stepdir="-1" ${servedQty <= 0 ? "disabled" : ""} title="Mark 1 unserved">-</button>
+              <span class="checklist-step-count">${servedQty}/${qty}</span>
+              <button type="button" class="checklist-step-btn" data-stepoid="${o.id}" data-stepidx="${idx}" data-stepdir="1" ${servedQty >= qty ? "disabled" : ""} title="Mark 1 served">+</button>
+            </div>`
+          : "";
+
+        return `
+          <div class="checklist-item-row ${rowStateCls}" data-chkoid="${o.id}" data-chkidx="${idx}" role="checkbox" aria-checked="${isFullyServed ? "true" : isPartial ? "mixed" : "false"}" title="Tap to mark item served or unserved">
+            <div class="checklist-left">
+              <span class="checklist-box">${boxMark}</span>
+              <div style="min-width:0;">
+                <div class="checklist-item-title">${qty}x ${escapeHtml(it.name)}</div>
+                ${mods ? `<div class="checklist-item-mods">${escapeHtml(mods)}</div>` : ""}
+                ${statusTagHtml}
+              </div>
+            </div>
+            ${stepperHtml}
+          </div>
+        `;
+      }).join("") + (o.takeoutFee > 0 ? `<div style="font-size:12.5px;color:var(--caramel-dark);font-weight:700;padding-top:2px;">📦 Takeout Boxes (${boxCount} × ₱${BOX_UNIT_PRICE}: +${formatPHP(o.takeoutFee)})</div>` : "");
 
       let actionButtons = "";
       if (o.status === "preparing") {
@@ -1898,14 +2106,14 @@
           <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
             <div style="display:flex;gap:6px;">
               <button class="btn-status btn-ready" data-oid="${o.id}" data-next="ready">🔔 Mark Ready</button>
-              <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✓ Served</button>
+              <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✓ All Served</button>
             </div>
             <button class="btn-secondary" style="width:100%;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
           </div>`;
       } else if (o.status === "ready") {
         actionButtons = `
           <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
-            <button class="btn-status btn-complete" style="width:100%;" data-oid="${o.id}" data-next="completed">✅ Complete / Served</button>
+            <button class="btn-status btn-complete" style="width:100%;" data-oid="${o.id}" data-next="completed">✅ Complete / All Served</button>
             <button class="btn-secondary" style="width:100%;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
           </div>`;
       } else {
@@ -1935,11 +2143,61 @@
       `;
     }).join("");
 
+    grid.querySelectorAll("button[data-checkall]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        setAllOrderItemsServed(btn.dataset.checkall, btn.dataset.mark === "1");
+      });
+    });
+
+    grid.querySelectorAll("button[data-stepoid]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const oid = btn.dataset.stepoid;
+        const idx = Number(btn.dataset.stepidx);
+        const dir = Number(btn.dataset.stepdir) || 0;
+        const ord = orders.find((x) => x.id === oid);
+        if (!ord || !ord.items || !ord.items[idx]) return;
+        const curr = getItemServedQty(ord.items[idx]);
+        updateOrderItemServed(oid, idx, curr + dir);
+      });
+    });
+
+    grid.querySelectorAll(".checklist-item-row[data-chkoid]").forEach((row) => {
+      row.addEventListener("click", (e) => {
+        if (e.target.closest(".checklist-stepper")) return;
+        const oid = row.dataset.chkoid;
+        const idx = Number(row.dataset.chkidx);
+        const ord = orders.find((x) => x.id === oid);
+        if (!ord || !ord.items || !ord.items[idx]) return;
+        const qty = Math.max(1, Number(ord.items[idx].qty) || 1);
+        const curr = getItemServedQty(ord.items[idx]);
+        updateOrderItemServed(oid, idx, curr < qty ? qty : 0);
+      });
+    });
+
     grid.querySelectorAll("button[data-oid]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const ord = orders.find((x) => x.id === btn.dataset.oid);
         if (!ord) return;
-        ord.status = btn.dataset.next;
+        const nextSt = btn.dataset.next;
+        if (nextSt === "completed") {
+          const stStats = getOrderServeStats(ord);
+          if (stStats.servedUnits > 0 && stStats.missingUnits > 0) {
+            const ok = confirm(
+              `${stStats.missingUnits} ${stStats.missingUnits === 1 ? "item is" : "items are"} still unchecked as missing for ${ord.customerName}. Mark all items served and complete this order?`
+            );
+            if (!ok) return;
+          }
+          if (Array.isArray(ord.items)) {
+            ord.items.forEach((it) => {
+              const q = Math.max(1, Number(it.qty) || 1);
+              it.servedQty = q;
+              it.served = true;
+            });
+          }
+        }
+        ord.status = nextSt;
         ord.updatedAt = new Date().toISOString();
         saveOrders();
         if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
@@ -2317,10 +2575,25 @@
     }
   });
 
-  // Phase 2: Standee PIN Settings Form
+  // Phase 2: Standee PIN & Mandatory Customer Name Settings
   function populateQrSettingsForm() {
     document.getElementById("requirePinCheckbox").checked = Boolean(storeConfig.requirePin);
+    updateCustomerNameRequirementUI();
   }
+
+  document.getElementById("toggleRequireCustNameBtn").addEventListener("click", async () => {
+    const nextRequired = !isCustomerNameRequired();
+    storeConfig.requireCustomerName = nextRequired;
+    saveLocalStoreConfig();
+    updateCustomerNameRequirementUI();
+    if (Cloud.isConfigured && staffUser) {
+      try {
+        await Cloud.updateStoreConfig({ requireCustomerName: nextRequired });
+      } catch (err) {
+        // Saved locally; syncs when connection is available
+      }
+    }
+  });
 
   document.getElementById("saveQrSettingsBtn").addEventListener("click", async () => {
     const patch = {
@@ -2600,6 +2873,7 @@
   renderCategories();
   renderMenuGrid();
   renderCart();
+  updateCustomerNameRequirementUI();
   updateActiveBadgeAndBanner();
   renderQrTogglePill();
   renderSavedPresetsManager();

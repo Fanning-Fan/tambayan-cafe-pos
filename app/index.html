@@ -273,6 +273,24 @@
           </div>
         </div>
 
+        <!-- CASHIER MANDATORY CUSTOMER NAME SETTING -->
+        <div class="settings-card" id="cashierNameSettingCard">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+            <div style="flex:1;min-width:240px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                <h3 style="margin:0;font-size:17px;">👤 Mandatory Customer Name at Cashier</h3>
+                <span class="pill ready" id="requireCustNameBadge">🟢 REQUIRED: ON</span>
+              </div>
+              <div style="font-size:13px;color:var(--text-muted);" id="requireCustNameHint">
+                Cashier must ask and enter the customer's name before confirming an order (prevents unnamed Walk-in tickets).
+              </div>
+            </div>
+            <button type="button" class="btn-secondary name-req-toggle-btn is-on" id="toggleRequireCustNameBtn" style="flex:0 0 auto;">
+              Turn Off Mandatory Name
+            </button>
+          </div>
+        </div>
+
         <!-- PHASE 2: PHONE SELF-ORDERING ANTI-SPAM SETTINGS -->
         <div class="settings-card" id="qrSettingsCard">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
@@ -382,8 +400,11 @@
       </div>
       <div class="modal-body">
         <div>
-          <label class="mod-group-title" style="display:block;">Customer Name (Order Identifier)</label>
-          <input type="text" id="checkoutCustomerInput" class="customer-input" style="width:100%;" placeholder="e.g. Maria / Table 2" />
+          <label class="mod-group-title" id="checkoutCustomerLabel" style="display:block;">Customer Name * (Required — Ask Customer)</label>
+          <input type="text" id="checkoutCustomerInput" class="customer-input" style="width:100%;" placeholder="e.g. Maria / Juan" autocomplete="off" />
+          <div id="checkoutCustomerError" class="field-error-msg" style="display:none;">
+            ⚠️ Please ask and enter the customer's name before confirming this order.
+          </div>
         </div>
 
         <div id="checkoutTakeoutBoxRow" style="display:none;background:#fff8ef;border:1.5px solid #f5d0a9;padding:10px 14px;border-radius:10px;align-items:center;justify-content:space-between;gap:10px;">

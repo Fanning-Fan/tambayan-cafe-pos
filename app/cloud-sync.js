@@ -151,6 +151,7 @@
           storeRef.set({
             qrOrderingOpen: true,
             requirePin: false,
+            requireCustomerName: true,
             ewalletLabel: "GCash / QR Ph",
             ewalletAccountName: "Tambayan Cafe",
             ewalletNumber: "",
