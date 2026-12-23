@@ -463,6 +463,25 @@ input, textarea, select {
   color: var(--red);
 }
 
+.item-customize-btn {
+  border: 1px solid #dccab8;
+  background: #fff8f1;
+  color: var(--caramel-dark);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.item-customize-btn:active,
+.item-customize-btn:hover {
+  background: #fdebd8;
+  border-color: var(--caramel);
+}
+
 /* Ticket / Cart Sidebar */
 .ticket-sidebar {
   width: 350px;
@@ -628,6 +647,23 @@ input, textarea, select {
   font-weight: 600;
   cursor: pointer;
   padding: 4px 6px;
+}
+
+.addon-cart-btn {
+  border: 1px solid #e2cdb9;
+  background: #fff;
+  color: var(--espresso);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 999px;
+}
+
+.addon-cart-btn.has-addons {
+  background: #fff3e3;
+  border-color: var(--caramel);
+  color: var(--caramel-dark);
 }
 
 .ticket-footer {
@@ -1030,6 +1066,105 @@ th {
   background: var(--espresso);
   color: #fff;
   border-color: var(--espresso);
+}
+
+/* Self-Priced Additionals & Substitutions Builder */
+.extras-box {
+  background: #fdfaf5;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.extras-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.extra-preset-pill {
+  border: 1.5px solid #decbb8;
+  background: #fff;
+  color: var(--espresso);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.extra-preset-pill.sub-kind {
+  border-color: #bfd6f6;
+  background: #f4f8ff;
+  color: #164e87;
+}
+
+.extra-applied-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.extra-applied-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 8px;
+}
+
+.extra-kind-badge {
+  border: none;
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.extra-kind-badge.add {
+  background: #fff3e0;
+  color: #9a4300;
+}
+
+.extra-kind-badge.sub {
+  background: #e8f1fd;
+  color: #0d47a1;
+}
+
+.extra-kind-toggle {
+  display: flex;
+  background: var(--sand);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.extra-kind-btn {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.extra-kind-btn.active {
+  background: #fff;
+  color: var(--espresso);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .pay-methods {

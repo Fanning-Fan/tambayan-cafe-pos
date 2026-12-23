@@ -66,9 +66,15 @@
   let initialCloudSyncDone = false;
   let editingQrOrder = null; // Set when cashier clicks "Take Cash / Edit" on an incoming QR order
 
-  // Active modifier modal state
+  // Active modifier & custom additionals/substitutions modal state
   let pendingItem = null;
+  let editingCartIdx = null;
   let pendingSelections = {};
+  let pendingCustomExtras = [];
+  let pendingDraftKind = "Add";
+  let pendingDraftName = "";
+  let pendingDraftPrice = "";
+  let pendingDraftSavePreset = false;
   let pendingNote = "";
   let pendingQty = 1;
 
@@ -160,7 +166,8 @@
       ewalletLabel: "GCash / QR Ph",
       ewalletAccountName: "Tambayan Cafe",
       ewalletNumber: "",
-      ewalletQrDataUrl: ""
+      ewalletQrDataUrl: "",
+      addonPresets: []
     };
   }
 
@@ -414,6 +421,7 @@
       saveLocalStoreConfig();
       renderQrTogglePill();
       populateQrSettingsForm();
+      renderSavedPresetsManager();
     });
 
     unsubMenu = Cloud.listenMenu((remoteItems) => {
@@ -507,6 +515,7 @@
       renderMenuManager();
       renderQrPreview();
       populateQrSettingsForm();
+      renderSavedPresetsManager();
     }
   }
 
@@ -553,23 +562,39 @@
       if (!item.available) {
         tagHtml = `<span class="item-tag soldout-tag">Sold Out</span>`;
       } else if (item.modifiers && item.modifiers.includes("temp")) {
-        tagHtml = `<span class="item-tag">Hot / Iced</span>`;
+        tagHtml = `<span class="item-tag">Hot/Iced • +Add-on</span>`;
       } else if (hasMods) {
-        tagHtml = `<span class="item-tag">Options</span>`;
-      } else if (item.badge) {
-        tagHtml = `<span class="item-tag">${escapeHtml(item.badge)}</span>`;
+        tagHtml = `<span class="item-tag">Options • +Add-on</span>`;
+      } else {
+        tagHtml = `<button type="button" class="item-customize-btn" data-customize="${escapeHtml(item.id)}" title="Add custom-priced additionals or substitutions">+ Add-on / Sub</button>`;
       }
 
+      const badgeTop = item.badge && item.available && !hasMods
+        ? `<div style="font-size:10.5px;font-weight:800;color:var(--caramel-dark);margin-top:2px;">★ ${escapeHtml(item.badge)}</div>`
+        : "";
+
       return `
-        <button class="item-card ${item.available ? "" : "sold-out"}" data-id="${escapeHtml(item.id)}">
-          <div class="item-name">${escapeHtml(item.name)}</div>
+        <div class="item-card ${item.available ? "" : "sold-out"}" role="button" tabindex="0" data-id="${escapeHtml(item.id)}">
+          <div>
+            <div class="item-name">${escapeHtml(item.name)}</div>
+            ${badgeTop}
+          </div>
           <div class="item-meta">
             <span class="item-price">${formatPHP(item.price)}</span>
             ${tagHtml}
           </div>
-        </button>
+        </div>
       `;
     }).join("");
+
+    grid.querySelectorAll(".item-customize-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const item = menuItems.find((m) => m.id === btn.dataset.customize);
+        if (!item || !item.available) return;
+        openModifierModal(item, null);
+      });
+    });
 
     grid.querySelectorAll(".item-card").forEach((card) => {
       card.addEventListener("click", () => {
@@ -580,9 +605,9 @@
           return;
         }
         if (item.modifiers && item.modifiers.length > 0) {
-          openModifierModal(item);
+          openModifierModal(item, null);
         } else {
-          addToCart(item, [], 0, "", 1);
+          addToCart(item, [], 0, [], "", 1);
         }
       });
     });
@@ -648,33 +673,207 @@
     btn.addEventListener("click", () => setOrderTypeUI(btn.dataset.ordertype));
   });
 
-  // Modifier Modal
-  function openModifierModal(item) {
+  // Self-Priced Additionals & Substitutions Helpers
+  function sanitizeExtraName(raw) {
+    return String(raw || "")
+      .replace(/[\[\]]/g, (ch) => (ch === "[" ? "(" : ")"))
+      .trim();
+  }
+
+  function formatCustomExtraLabel(ex) {
+    const clean = sanitizeExtraName(ex && ex.name);
+    const prefix = ex && ex.kind === "Sub" ? `Sub: ${clean}` : `+ ${clean}`;
+    const p = Number(ex && ex.price) || 0;
+    if (p > 0) return `${prefix} (+${formatPHP(p)})`;
+    if (p < 0) return `${prefix} (-${formatPHP(Math.abs(p))})`;
+    return prefix;
+  }
+
+  function sumCustomExtras(extrasArr) {
+    if (!Array.isArray(extrasArr)) return 0;
+    return extrasArr.reduce((s, ex) => s + (Number(ex && ex.price) || 0), 0);
+  }
+
+  function getAddonPresets() {
+    return Array.isArray(storeConfig.addonPresets) ? storeConfig.addonPresets : [];
+  }
+
+  function saveAddonPresets(nextList) {
+    storeConfig.addonPresets = Array.isArray(nextList) ? nextList : [];
+    saveLocalStoreConfig();
+    if (Cloud.isConfigured && staffUser && Cloud.updateStoreConfig) {
+      Cloud.updateStoreConfig({ addonPresets: storeConfig.addonPresets }).catch(() => {});
+    }
+    renderSavedPresetsManager();
+  }
+
+  function upsertSinglePreset(kind, name, price, scope) {
+    const cleanName = sanitizeExtraName(name);
+    if (!cleanName) return;
+    const numPrice = Number(price) || 0;
+    const list = getAddonPresets().slice();
+    const existingIdx = list.findIndex(
+      (p) => p.kind === kind && String(p.name || "").toLowerCase() === cleanName.toLowerCase()
+    );
+    const entry = {
+      id: existingIdx >= 0 ? list[existingIdx].id : "preset_" + Date.now() + "_" + Math.floor(Math.random() * 999),
+      kind: kind === "Sub" ? "Sub" : "Add",
+      name: cleanName,
+      price: numPrice,
+      scope: scope || "all"
+    };
+    if (existingIdx >= 0) list[existingIdx] = entry;
+    else list.push(entry);
+    saveAddonPresets(list);
+  }
+
+  function isItemFood(entry) {
+    return Boolean(window.itemNeedsTakeoutBox && window.itemNeedsTakeoutBox(entry, menuItems));
+  }
+
+  // Modifier & Additionals / Substitutions Modal (Works for ALL menu items & existing cart items)
+  function openModifierModal(item, cartIdx) {
+    editingCartIdx = typeof cartIdx === "number" && cartIdx >= 0 ? cartIdx : null;
+    const existingCartLine = editingCartIdx !== null ? cart[editingCartIdx] : null;
+
     pendingItem = item;
     pendingSelections = {};
-    pendingNote = "";
-    pendingQty = 1;
+    pendingDraftKind = "Add";
+    pendingDraftName = "";
+    pendingDraftPrice = "";
+    pendingDraftSavePreset = false;
 
-    item.modifiers.forEach((groupId) => {
-      const grp = window.TAMBAYAN_MODIFIER_GROUPS[groupId];
-      if (!grp) return;
-      if (grp.type === "single") {
-        pendingSelections[groupId] = grp.defaultOption ? [grp.defaultOption] : [grp.options[0].name];
-      } else {
-        pendingSelections[groupId] = grp.min > 0 ? [grp.options[0].name] : [];
-      }
-    });
+    const itemMods = Array.isArray(item.modifiers) ? item.modifiers : [];
 
-    document.getElementById("modModalTitle").textContent = `${item.name} (${formatPHP(item.price)})`;
+    if (existingCartLine) {
+      pendingNote = existingCartLine.note || "";
+      pendingQty = Number(existingCartLine.qty) || 1;
+      pendingCustomExtras = Array.isArray(existingCartLine.customExtras)
+        ? existingCartLine.customExtras.map((ex) => ({
+            kind: ex.kind === "Sub" ? "Sub" : "Add",
+            name: sanitizeExtraName(ex.name),
+            price: Number(ex.price) || 0
+          }))
+        : [];
+
+      const priorBaseMods = Array.isArray(existingCartLine.baseMods)
+        ? existingCartLine.baseMods
+        : (existingCartLine.mods || []);
+
+      itemMods.forEach((groupId) => {
+        const grp = window.TAMBAYAN_MODIFIER_GROUPS[groupId];
+        if (!grp) return;
+        const matched = grp.options
+          .filter((opt) => {
+            const withPrice = opt.price > 0 ? `${opt.name} (+₱${opt.price})` : opt.name;
+            return priorBaseMods.includes(opt.name) || priorBaseMods.includes(withPrice);
+          })
+          .map((opt) => opt.name);
+
+        if (matched.length > 0) {
+          pendingSelections[groupId] = grp.type === "single" ? [matched[0]] : matched;
+        } else if (grp.type === "single") {
+          pendingSelections[groupId] = grp.defaultOption ? [grp.defaultOption] : [grp.options[0].name];
+        } else {
+          pendingSelections[groupId] = grp.min > 0 ? [grp.options[0].name] : [];
+        }
+      });
+    } else {
+      pendingNote = "";
+      pendingQty = 1;
+      pendingCustomExtras = [];
+
+      itemMods.forEach((groupId) => {
+        const grp = window.TAMBAYAN_MODIFIER_GROUPS[groupId];
+        if (!grp) return;
+        if (grp.type === "single") {
+          pendingSelections[groupId] = grp.defaultOption ? [grp.defaultOption] : [grp.options[0].name];
+        } else {
+          pendingSelections[groupId] = grp.min > 0 ? [grp.options[0].name] : [];
+        }
+      });
+    }
+
+    document.getElementById("modModalTitle").textContent = `${item.name} (Base ${formatPHP(item.price)})`;
     renderModifierBody();
     document.getElementById("modifierModal").classList.add("open");
+  }
+
+  function snapshotDraftInputsFromDom() {
+    const noteEl = document.getElementById("modNoteInput");
+    const nameEl = document.getElementById("customExtraNameInput");
+    const priceEl = document.getElementById("customExtraPriceInput");
+    const saveEl = document.getElementById("saveExtraPresetChk");
+    if (noteEl) pendingNote = noteEl.value;
+    if (nameEl) pendingDraftName = nameEl.value;
+    if (priceEl) pendingDraftPrice = priceEl.value;
+    if (saveEl) pendingDraftSavePreset = saveEl.checked;
+  }
+
+  function computePendingModalPricing() {
+    if (!pendingItem) return { basePrice: 0, stdExtra: 0, customExtra: 0, unitPrice: 0, lineTotal: 0 };
+    const basePrice = Number(pendingItem.price) || 0;
+    let stdExtra = 0;
+    (pendingItem.modifiers || []).forEach((gId) => {
+      const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
+      if (!grp) return;
+      (pendingSelections[gId] || []).forEach((cName) => {
+        const optObj = grp.options.find((o) => o.name === cName);
+        if (optObj) stdExtra += Number(optObj.price) || 0;
+      });
+    });
+
+    const appliedSum = sumCustomExtras(pendingCustomExtras);
+    const nameEl = document.getElementById("customExtraNameInput");
+    const priceEl = document.getElementById("customExtraPriceInput");
+    const liveDraftName = nameEl ? nameEl.value.trim() : pendingDraftName.trim();
+    const liveDraftPrice = liveDraftName
+      ? (Number(priceEl ? priceEl.value : pendingDraftPrice) || 0)
+      : 0;
+
+    const customExtra = appliedSum + liveDraftPrice;
+    const unitPrice = Math.max(0, basePrice + stdExtra + customExtra);
+    const lineTotal = unitPrice * pendingQty;
+    return { basePrice, stdExtra, customExtra, unitPrice, lineTotal };
+  }
+
+  function updateModConfirmButtonLabel() {
+    const btn = document.getElementById("confirmModBtn");
+    if (!btn || !pendingItem) return;
+    const { unitPrice, lineTotal } = computePendingModalPricing();
+    const verb = editingCartIdx !== null ? "Save Item" : "Add to Order";
+    if (pendingQty > 1) {
+      btn.textContent = `${verb} (${pendingQty}x) • ${formatPHP(lineTotal)} (${formatPHP(unitPrice)} ea)`;
+    } else {
+      btn.textContent = `${verb} • ${formatPHP(lineTotal)}`;
+    }
+  }
+
+  function commitDraftExtraIfPresent() {
+    snapshotDraftInputsFromDom();
+    const cleanName = sanitizeExtraName(pendingDraftName);
+    if (!cleanName) return false;
+    const numPrice = Number(pendingDraftPrice) || 0;
+    pendingCustomExtras.push({
+      kind: pendingDraftKind === "Sub" ? "Sub" : "Add",
+      name: cleanName,
+      price: numPrice
+    });
+    if (pendingDraftSavePreset) {
+      const autoScope = isItemFood(pendingItem) ? "food" : "drink";
+      upsertSinglePreset(pendingDraftKind, cleanName, numPrice, autoScope);
+    }
+    pendingDraftName = "";
+    pendingDraftPrice = "";
+    pendingDraftSavePreset = false;
+    return true;
   }
 
   function renderModifierBody() {
     const body = document.getElementById("modModalBody");
     let html = "";
 
-    pendingItem.modifiers.forEach((groupId) => {
+    (pendingItem.modifiers || []).forEach((groupId) => {
       const grp = window.TAMBAYAN_MODIFIER_GROUPS[groupId];
       if (!grp) return;
       const selected = pendingSelections[groupId] || [];
@@ -692,7 +891,72 @@
       </div>`;
     });
 
+    // Filter saved quick-tap presets relevant to this item (drinks show drink+all, food shows food+all)
+    const itemIsFood = isItemFood(pendingItem);
+    const allPresets = getAddonPresets();
+    const matchingPresets = allPresets.filter((p) => {
+      if (!p.scope || p.scope === "all") return true;
+      return itemIsFood ? p.scope === "food" : p.scope === "drink";
+    });
+    const presetsToShow = matchingPresets.length > 0 ? matchingPresets : allPresets;
+
+    const presetsHtml = presetsToShow.length > 0
+      ? `<div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">Quick-Tap Saved Add-ons / Substitutions:</div>
+          <div class="extras-preset-list">
+            ${presetsToShow.map((p) => {
+              const pNum = Number(p.price) || 0;
+              const priceTxt = pNum > 0 ? ` (+${formatPHP(pNum)})` : (pNum < 0 ? ` (-${formatPHP(Math.abs(pNum))})` : " (₱0)");
+              const icon = p.kind === "Sub" ? "🔄 Sub:" : "➕";
+              return `<button type="button" class="extra-preset-pill ${p.kind === "Sub" ? "sub-kind" : ""}" data-presetid="${escapeHtml(p.id)}">
+                ${icon} ${escapeHtml(p.name)}${priceTxt}
+              </button>`;
+            }).join("")}
+          </div>
+        </div>`
+      : "";
+
+    const appliedHtml = pendingCustomExtras.length > 0
+      ? `<div class="extra-applied-list">
+          ${pendingCustomExtras.map((ex, idx) => `
+            <div class="extra-applied-row">
+              <button type="button" class="extra-kind-badge ${ex.kind === "Sub" ? "sub" : "add"}" data-togglekind="${idx}" title="Tap to switch between Additional and Substitution">
+                ${ex.kind === "Sub" ? "🔄 Sub" : "➕ Add"}
+              </button>
+              <span style="flex:1;font-size:13.5px;font-weight:700;color:var(--text);">${escapeHtml(ex.name)}</span>
+              <div style="display:flex;align-items:center;gap:4px;">
+                <span style="font-size:12.5px;font-weight:800;color:var(--text-muted);">₱</span>
+                <input type="number" class="customer-input" data-extraprice="${idx}" value="${Number(ex.price) || 0}" step="1" style="width:78px;padding:5px 8px;font-size:13.5px;text-align:right;" />
+              </div>
+              <button type="button" class="btn-secondary" data-removeextra="${idx}" style="min-height:30px;width:30px;padding:0;display:inline-flex;align-items:center;justify-content:center;color:var(--red);border-color:#f1c2be;font-size:13px;" title="Remove">✕</button>
+            </div>
+          `).join("")}
+        </div>`
+      : "";
+
     html += `
+      <div class="extras-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="mod-group-title" style="margin:0;">➕ Additionals &amp; 🔄 Substitutions (Self-Priced)</div>
+          <span style="font-size:11.5px;color:var(--text-muted);">Auto-calculates into total</span>
+        </div>
+        ${presetsHtml}
+        ${appliedHtml}
+        <div class="extra-kind-toggle">
+          <button type="button" class="extra-kind-btn ${pendingDraftKind === "Add" ? "active" : ""}" data-draftkind="Add">➕ Additional</button>
+          <button type="button" class="extra-kind-btn ${pendingDraftKind === "Sub" ? "active" : ""}" data-draftkind="Sub">🔄 Substitution</button>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <input type="text" id="customExtraNameInput" class="customer-input" style="flex:1;min-width:165px;padding:9px 11px;font-size:14px;" placeholder="${pendingDraftKind === "Sub" ? "e.g. Oat Milk, Soy Milk, Decaf..." : "e.g. Extra Shot, Syrup, Pearl, Egg..."}" value="${escapeHtml(pendingDraftName)}" />
+          <input type="number" id="customExtraPriceInput" class="customer-input" style="flex:0 0 auto;width:96px;padding:9px 10px;font-size:14px;" placeholder="₱ Price" step="1" value="${escapeHtml(pendingDraftPrice)}" />
+          <button type="button" class="btn-secondary" id="addCustomExtraBtn" style="min-height:40px;padding:8px 13px;font-size:13.5px;border-color:var(--caramel);color:var(--caramel-dark);">+ Add</button>
+        </div>
+        <label style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-muted);cursor:pointer;user-select:none;">
+          <input type="checkbox" id="saveExtraPresetChk" style="width:15px;height:15px;" ${pendingDraftSavePreset ? "checked" : ""} />
+          ⭐ Also save as a reusable quick-tap button with this price
+        </label>
+      </div>
+
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
         <span class="mod-group-title" style="margin:0;">Quantity</span>
         <div class="qty-group">
@@ -703,17 +967,18 @@
       </div>
       <div>
         <div class="mod-group-title">Special Note (Optional)</div>
-        <input type="text" id="modNoteInput" class="customer-input" style="width:100%;" placeholder="e.g. Less sweet, extra crispy..." value="${escapeHtml(pendingNote)}" />
+        <input type="text" id="modNoteInput" class="customer-input" style="width:100%;" placeholder="e.g. Less sweet, extra hot, separate sauce..." value="${escapeHtml(pendingNote)}" />
       </div>
     `;
     body.innerHTML = html;
+    updateModConfirmButtonLabel();
 
     body.querySelectorAll(".mod-opt-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
+        snapshotDraftInputsFromDom();
         const gId = btn.dataset.group;
         const optName = btn.dataset.opt;
         const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
-        pendingNote = document.getElementById("modNoteInput").value;
 
         if (grp.type === "single") {
           pendingSelections[gId] = [optName];
@@ -736,15 +1001,95 @@
       });
     });
 
+    body.querySelectorAll("button[data-presetid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        snapshotDraftInputsFromDom();
+        const preset = getAddonPresets().find((p) => p.id === btn.dataset.presetid);
+        if (!preset) return;
+        pendingCustomExtras.push({
+          kind: preset.kind === "Sub" ? "Sub" : "Add",
+          name: sanitizeExtraName(preset.name),
+          price: Number(preset.price) || 0
+        });
+        renderModifierBody();
+      });
+    });
+
+    body.querySelectorAll("button[data-togglekind]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        snapshotDraftInputsFromDom();
+        const idx = Number(btn.dataset.togglekind);
+        if (!pendingCustomExtras[idx]) return;
+        pendingCustomExtras[idx].kind = pendingCustomExtras[idx].kind === "Sub" ? "Add" : "Sub";
+        renderModifierBody();
+      });
+    });
+
+    body.querySelectorAll("input[data-extraprice]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const idx = Number(inp.dataset.extraprice);
+        if (!pendingCustomExtras[idx]) return;
+        pendingCustomExtras[idx].price = Number(inp.value) || 0;
+        updateModConfirmButtonLabel();
+      });
+    });
+
+    body.querySelectorAll("button[data-removeextra]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        snapshotDraftInputsFromDom();
+        const idx = Number(btn.dataset.removeextra);
+        pendingCustomExtras.splice(idx, 1);
+        renderModifierBody();
+      });
+    });
+
+    body.querySelectorAll("button[data-draftkind]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        snapshotDraftInputsFromDom();
+        pendingDraftKind = btn.dataset.draftkind === "Sub" ? "Sub" : "Add";
+        renderModifierBody();
+      });
+    });
+
+    const draftNameInput = document.getElementById("customExtraNameInput");
+    const draftPriceInput = document.getElementById("customExtraPriceInput");
+    const addExtraBtn = document.getElementById("addCustomExtraBtn");
+
+    draftNameInput.addEventListener("input", updateModConfirmButtonLabel);
+    draftPriceInput.addEventListener("input", updateModConfirmButtonLabel);
+
+    const handleAddExtraClick = () => {
+      if (!draftNameInput.value.trim()) {
+        draftNameInput.focus();
+        return;
+      }
+      if (commitDraftExtraIfPresent()) {
+        renderModifierBody();
+      }
+    };
+    addExtraBtn.addEventListener("click", handleAddExtraClick);
+    draftNameInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        handleAddExtraClick();
+      }
+    });
+    draftPriceInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        handleAddExtraClick();
+      }
+    });
+
     document.getElementById("modQtyMinus").addEventListener("click", () => {
       if (pendingQty > 1) {
-        pendingNote = document.getElementById("modNoteInput").value;
+        snapshotDraftInputsFromDom();
         pendingQty--;
         renderModifierBody();
       }
     });
     document.getElementById("modQtyPlus").addEventListener("click", () => {
-      pendingNote = document.getElementById("modNoteInput").value;
+      snapshotDraftInputsFromDom();
       pendingQty++;
       renderModifierBody();
     });
@@ -753,37 +1098,87 @@
   function closeModModal() {
     document.getElementById("modifierModal").classList.remove("open");
     pendingItem = null;
+    editingCartIdx = null;
   }
 
   document.getElementById("closeModModal").addEventListener("click", closeModModal);
   document.getElementById("cancelModBtn").addEventListener("click", closeModModal);
   document.getElementById("confirmModBtn").addEventListener("click", () => {
     if (!pendingItem) return;
-    const note = document.getElementById("modNoteInput").value.trim();
-    const modLabels = [];
-    let extraPrice = 0;
+    // Auto-commit any typed additional/substitution in the input boxes even if cashier tapped Confirm directly!
+    commitDraftExtraIfPresent();
 
-    pendingItem.modifiers.forEach((gId) => {
+    const noteEl = document.getElementById("modNoteInput");
+    const note = (noteEl ? noteEl.value : pendingNote).trim();
+    const baseModLabels = [];
+    let stdExtraPrice = 0;
+
+    (pendingItem.modifiers || []).forEach((gId) => {
       const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
       if (!grp) return;
       const chosen = pendingSelections[gId] || [];
       chosen.forEach((cName) => {
         const optObj = grp.options.find((o) => o.name === cName);
         if (optObj) {
-          modLabels.push(optObj.price > 0 ? `${cName} (+₱${optObj.price})` : cName);
-          extraPrice += optObj.price;
+          baseModLabels.push(optObj.price > 0 ? `${cName} (+₱${optObj.price})` : cName);
+          stdExtraPrice += Number(optObj.price) || 0;
         }
       });
     });
 
-    addToCart(pendingItem, modLabels, extraPrice, note, pendingQty);
+    // If editing an existing cart line whose menu item had no modifier schema (e.g. legacy/QR line), preserve any non-custom baseMods
+    if (editingCartIdx !== null && cart[editingCartIdx] && (!pendingItem.modifiers || pendingItem.modifiers.length === 0)) {
+      const priorBase = cart[editingCartIdx].baseMods;
+      if (Array.isArray(priorBase) && priorBase.length > 0) {
+        priorBase.forEach((m) => baseModLabels.push(m));
+      }
+      if (typeof cart[editingCartIdx].stdModPrice === "number") {
+        stdExtraPrice = cart[editingCartIdx].stdModPrice;
+      }
+    }
+
+    const cleanExtras = pendingCustomExtras.map((ex) => ({
+      kind: ex.kind === "Sub" ? "Sub" : "Add",
+      name: sanitizeExtraName(ex.name),
+      price: Number(ex.price) || 0
+    }));
+
+    if (editingCartIdx !== null && cart[editingCartIdx]) {
+      const basePrice = Number(pendingItem.price) || 0;
+      const customSum = sumCustomExtras(cleanExtras);
+      const unitPrice = Math.max(0, basePrice + stdExtraPrice + customSum);
+      const allMods = [...baseModLabels, ...cleanExtras.map(formatCustomExtraLabel)];
+      const sig = `${pendingItem.id || pendingItem.name}::${allMods.join("|")}::${note}`;
+
+      cart[editingCartIdx] = Object.assign({}, cart[editingCartIdx], {
+        sig,
+        basePrice,
+        stdModPrice: stdExtraPrice,
+        baseMods: baseModLabels,
+        customExtras: cleanExtras,
+        mods: allMods,
+        unitPrice,
+        note,
+        qty: pendingQty
+      });
+      syncDefaultTakeoutBoxes();
+      renderCart();
+    } else {
+      addToCart(pendingItem, baseModLabels, stdExtraPrice, cleanExtras, note, pendingQty);
+    }
     closeModModal();
   });
 
   // Cart Operations
-  function addToCart(item, modLabels, extraPrice, note, qty) {
-    const unitPrice = Number(item.price) + Number(extraPrice || 0);
-    const sig = `${item.id}::${modLabels.join("|")}::${note}`;
+  function addToCart(item, baseModLabels, stdExtraPrice, customExtras, note, qty) {
+    const cleanBaseMods = Array.isArray(baseModLabels) ? baseModLabels : [];
+    const cleanExtras = Array.isArray(customExtras) ? customExtras : [];
+    const basePrice = Number(item.price) || 0;
+    const stdPrice = Number(stdExtraPrice) || 0;
+    const customSum = sumCustomExtras(cleanExtras);
+    const unitPrice = Math.max(0, basePrice + stdPrice + customSum);
+    const allMods = [...cleanBaseMods, ...cleanExtras.map(formatCustomExtraLabel)];
+    const sig = `${item.id}::${allMods.join("|")}::${note}`;
     const existing = cart.find((c) => c.sig === sig);
     if (existing) {
       existing.qty += qty;
@@ -793,8 +1188,12 @@
         itemId: item.id,
         category: item.category || "",
         name: item.name,
+        basePrice,
+        stdModPrice: stdPrice,
+        baseMods: cleanBaseMods,
+        customExtras: cleanExtras,
         unitPrice,
-        mods: modLabels,
+        mods: allMods,
         note: note || "",
         qty
       });
@@ -847,6 +1246,8 @@
     } else {
       list.innerHTML = cart.map((c, idx) => {
         const isPika = c.unitPrice <= 20;
+        const extrasCount = Array.isArray(c.customExtras) ? c.customExtras.length : 0;
+        const addonBtnLabel = extrasCount > 0 ? `✏️ Add-ons (${extrasCount})` : "+ Add-on / Sub";
         const details = [...(c.mods || []), c.note ? `Note: ${c.note}` : ""].filter(Boolean).join(" • ");
         return `
           <div class="cart-item">
@@ -862,7 +1263,10 @@
                 <button class="qty-btn" data-act="inc" data-idx="${idx}">+</button>
                 ${isPika ? `<button class="qty-plus5" data-act="inc5" data-idx="${idx}">+5</button>` : ""}
               </div>
-              <button class="note-link" data-act="note" data-idx="${idx}">${c.note ? "Edit Note" : "+ Note"}</button>
+              <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+                <button class="addon-cart-btn ${extrasCount > 0 ? "has-addons" : ""}" data-act="customize" data-idx="${idx}" title="Add or edit custom-priced additionals & substitutions">${addonBtnLabel}</button>
+                <button class="note-link" data-act="note" data-idx="${idx}">${c.note ? "Edit Note" : "+ Note"}</button>
+              </div>
             </div>
           </div>
         `;
@@ -873,6 +1277,23 @@
           const idx = Number(btn.dataset.idx);
           const act = btn.dataset.act;
           if (!cart[idx]) return;
+          if (act === "customize") {
+            const c = cart[idx];
+            const catalogMatch = menuItems.find((m) => m.id === c.itemId || m.name === c.name);
+            const modalItem = catalogMatch
+              ? Object.assign({}, catalogMatch, {
+                  price: typeof c.basePrice === "number" ? c.basePrice : catalogMatch.price
+                })
+              : {
+                  id: c.itemId || "custom",
+                  name: c.name,
+                  category: c.category || "",
+                  price: typeof c.basePrice === "number" ? c.basePrice : c.unitPrice,
+                  modifiers: []
+                };
+            openModifierModal(modalItem, idx);
+            return;
+          }
           if (act === "inc") cart[idx].qty += 1;
           else if (act === "inc5") cart[idx].qty += 5;
           else if (act === "dec") {
@@ -975,16 +1396,54 @@
   function loadOrderIntoCart(ord) {
     editingQrOrder = ord;
     takeoutBoxesManual = false;
-    cart = (ord.items || []).map((it) => ({
-      sig: `${it.itemId || it.name}::${(it.mods || []).join("|")}::${it.note || ""}`,
-      itemId: it.itemId || "",
-      category: it.category || "",
-      name: it.name,
-      unitPrice: Number(it.unitPrice) || 0,
-      mods: it.mods ? [...it.mods] : [],
-      note: it.note || "",
-      qty: Number(it.qty) || 1
-    }));
+    cart = (ord.items || []).map((it) => {
+      const unitPrice = Number(it.unitPrice) || 0;
+      const customExtras = Array.isArray(it.customExtras)
+        ? it.customExtras.map((ex) => ({
+            kind: ex.kind === "Sub" ? "Sub" : "Add",
+            name: sanitizeExtraName(ex.name),
+            price: Number(ex.price) || 0
+          }))
+        : [];
+      const customSum = sumCustomExtras(customExtras);
+      const customLabelsSet = new Set(customExtras.map(formatCustomExtraLabel));
+      const baseMods = Array.isArray(it.baseMods)
+        ? [...it.baseMods]
+        : (it.mods || []).filter((m) => !customLabelsSet.has(m));
+
+      const catalogMatch = menuItems.find((m) => m.id === it.itemId || m.name === it.name);
+      let stdModPrice = typeof it.stdModPrice === "number" ? it.stdModPrice : 0;
+      if (typeof it.stdModPrice !== "number" && catalogMatch && Array.isArray(catalogMatch.modifiers)) {
+        catalogMatch.modifiers.forEach((gId) => {
+          const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
+          if (!grp) return;
+          grp.options.forEach((opt) => {
+            if (opt.price > 0 && baseMods.includes(`${opt.name} (+₱${opt.price})`)) {
+              stdModPrice += Number(opt.price) || 0;
+            }
+          });
+        });
+      }
+      const basePrice = typeof it.basePrice === "number"
+        ? it.basePrice
+        : Math.max(0, unitPrice - customSum - stdModPrice);
+      const allMods = it.mods ? [...it.mods] : [...baseMods, ...customExtras.map(formatCustomExtraLabel)];
+
+      return {
+        sig: `${it.itemId || it.name}::${allMods.join("|")}::${it.note || ""}`,
+        itemId: it.itemId || (catalogMatch ? catalogMatch.id : ""),
+        category: it.category || (catalogMatch ? catalogMatch.category : ""),
+        name: it.name,
+        basePrice,
+        stdModPrice,
+        baseMods,
+        customExtras,
+        unitPrice,
+        mods: allMods,
+        note: it.note || "",
+        qty: Number(it.qty) || 1
+      };
+    });
     document.getElementById("customerNameInput").value = ord.customerName || "";
 
     if (ord.orderType === "Takeout") {
@@ -1895,6 +2354,65 @@
     }
   });
 
+  // Saved Additionals & Substitutions Quick-Button Preset Manager (Menu & QR Tab)
+  function renderSavedPresetsManager() {
+    const container = document.getElementById("savedPresetsContainer");
+    if (!container) return;
+    const list = getAddonPresets();
+    if (list.length === 0) {
+      container.innerHTML = `<div style="font-size:13px;color:var(--text-muted);background:var(--cream);border:1px dashed var(--border);border-radius:10px;padding:10px 14px;width:100%;">
+        No saved quick buttons yet — add your standard drink/food additionals &amp; substitutions above (or check <strong>"Also save as a reusable quick-tap button"</strong> when punching any order).
+      </div>`;
+      return;
+    }
+
+    const scopeLabel = { drink: "☕ Drinks", food: "🍳 Food", all: "🍽️ All" };
+    container.innerHTML = list.map((p) => `
+      <div style="display:inline-flex;align-items:center;gap:6px;background:var(--cream);border:1.5px solid var(--border);border-radius:10px;padding:6px 10px;">
+        <span class="extra-kind-badge ${p.kind === "Sub" ? "sub" : "add"}" style="cursor:default;">${p.kind === "Sub" ? "🔄 Sub" : "➕ Add"}</span>
+        <strong style="font-size:13.5px;">${escapeHtml(p.name)}</strong>
+        <span style="font-size:11.5px;color:var(--text-muted);">(${scopeLabel[p.scope] || "🍽️ All"})</span>
+        <span style="font-size:12.5px;font-weight:700;color:var(--text-muted);margin-left:4px;">₱</span>
+        <input type="number" class="customer-input" data-presetprice="${escapeHtml(p.id)}" value="${Number(p.price) || 0}" step="1" style="width:72px;padding:4px 7px;font-size:13px;text-align:right;" title="Edit saved price" />
+        <button type="button" class="btn-secondary" data-delpreset="${escapeHtml(p.id)}" style="min-height:28px;width:28px;padding:0;display:inline-flex;align-items:center;justify-content:center;color:var(--red);border-color:#f1c2be;font-size:12px;" title="Delete quick button">✕</button>
+      </div>
+    `).join("");
+
+    container.querySelectorAll("input[data-presetprice]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const next = getAddonPresets().map((p) =>
+          p.id === inp.dataset.presetprice ? Object.assign({}, p, { price: Number(inp.value) || 0 }) : p
+        );
+        saveAddonPresets(next);
+      });
+    });
+
+    container.querySelectorAll("button[data-delpreset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = getAddonPresets().filter((p) => p.id !== btn.dataset.delpreset);
+        saveAddonPresets(next);
+      });
+    });
+  }
+
+  document.getElementById("addPresetBtn").addEventListener("click", () => {
+    const kind = document.getElementById("newPresetKind").value === "Sub" ? "Sub" : "Add";
+    const nameEl = document.getElementById("newPresetName");
+    const priceEl = document.getElementById("newPresetPrice");
+    const scope = document.getElementById("newPresetScope").value || "drink";
+    const cleanName = sanitizeExtraName(nameEl.value);
+
+    if (!cleanName) {
+      alert("Please enter a name for the additional or substitution (e.g. Extra Espresso Shot or Oat Milk).");
+      nameEl.focus();
+      return;
+    }
+    const price = Number(priceEl.value) || 0;
+    upsertSinglePreset(kind, cleanName, price, scope);
+    nameEl.value = "";
+    priceEl.value = "";
+  });
+
   // Menu Manager & QR Standee Generator
   const qrUrlInput = document.getElementById("qrUrlInput");
   const savedQrUrl = localStorage.getItem(STORAGE_KEYS.QR_URL);
@@ -2084,6 +2602,7 @@
   renderCart();
   updateActiveBadgeAndBanner();
   renderQrTogglePill();
+  renderSavedPresetsManager();
   updateSheetsSyncUI();
   initCloudIntegration();
   scheduleSheetsSync(false);

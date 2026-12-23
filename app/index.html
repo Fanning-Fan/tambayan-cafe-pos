@@ -296,6 +296,35 @@
           </div>
         </div>
 
+        <!-- SAVED ADDITIONALS & SUBSTITUTIONS PRESETS (SELF-PRICED BY STAFF) -->
+        <div class="settings-card" id="addonPresetsCard">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0 0 4px;font-size:17px;">➕ Drink &amp; Menu Additionals / Substitutions (Self-Priced)</h3>
+              <div style="font-size:13px;color:var(--text-muted);">
+                Cashiers and bartenders can always type any custom additional or substitution &amp; price on the spot for <strong>any</strong> menu item. You can also save reusable 1-tap quick buttons and prices below whenever ready!
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+            <select id="newPresetKind" class="customer-input" style="flex:0 0 auto;width:155px;padding:9px 10px;font-size:13.5px;">
+              <option value="Add">➕ Additional</option>
+              <option value="Sub">🔄 Substitution</option>
+            </select>
+            <input type="text" id="newPresetName" class="customer-input" placeholder="e.g. Extra Espresso Shot, Oat Milk, Vanilla Syrup, Extra Cheese..." style="flex:1;min-width:200px;padding:9px 12px;font-size:14px;" />
+            <input type="number" id="newPresetPrice" class="customer-input" placeholder="Price (₱)" step="1" style="flex:0 0 auto;width:120px;padding:9px 10px;font-size:14px;" />
+            <select id="newPresetScope" class="customer-input" style="flex:0 0 auto;width:145px;padding:9px 10px;font-size:13.5px;">
+              <option value="drink">☕ Drinks</option>
+              <option value="all">🍽️ All Items</option>
+              <option value="food">🍳 Food Only</option>
+            </select>
+            <button type="button" class="btn-primary" id="addPresetBtn" style="flex:0 0 auto;padding:9px 16px;min-height:42px;font-size:14px;">+ Save Quick Button</button>
+          </div>
+
+          <div id="savedPresetsContainer" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+        </div>
+
         <div class="section-header">
           <div>
             <h2>Menu Manager (<span id="menuTotalCount">0</span> items)</h2>
