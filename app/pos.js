@@ -10,7 +10,8 @@
     STORE_CFG: "tambayan_store_cfg_v1",
     SHEETS_CFG: "tambayan_sheets_cfg_v1",
     SHEETS_SYNC_MAP: "tambayan_sheets_synced_v1",
-    SHEETS_META: "tambayan_sheets_meta_v1"
+    SHEETS_META: "tambayan_sheets_meta_v1",
+    SCREEN_LIFT: "tambayan_screen_lift_v1"
   };
 
   const ROUTINE_HEARTBEAT_MS = 20 * 1000;       // Check every 20s for unsynced orders or recovered ISP signal
@@ -51,6 +52,92 @@
   let takeoutBoxes = 0;
   let takeoutBoxesManual = false;
   let showCompletedOrders = false;
+  let screenLiftSetting = loadScreenLiftSetting();
+
+  function loadScreenLiftSetting() {
+    try {
+      const val = localStorage.getItem(STORAGE_KEYS.SCREEN_LIFT);
+      if (val && ["auto", "0", "32", "64", "92", "120"].includes(val)) return val;
+    } catch (e) {}
+    return "auto";
+  }
+
+  function isInstalledStandaloneApp() {
+    try {
+      if (window.navigator.standalone === true) return true;
+      if (window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: fullscreen)").matches || window.matchMedia("(display-mode: minimal-ui)").matches)) {
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function isAndroidOrSamsungTouchDevice() {
+    const ua = navigator.userAgent || "";
+    const hasTouch = (navigator.maxTouchPoints || 0) > 0 || ("ontouchstart" in window);
+    if (!hasTouch) return false;
+    if (/Android|SamsungBrowser/i.test(ua)) return true;
+    // Chrome on Samsung/Android tablets (>10") uses a Desktop "X11; Linux x86_64" UA by default
+    if (/Linux/i.test(ua) && !/Windows|Macintosh|iPad|iPhone/i.test(ua)) return true;
+    return false;
+  }
+
+  function computeEffectiveBottomLiftPx() {
+    if (screenLiftSetting !== "auto") {
+      return Math.max(0, Number(screenLiftSetting) || 0);
+    }
+    // Installed standalone PWA on Samsung / Android tablets runs edge-to-edge behind the system nav/taskbar
+    if (isInstalledStandaloneApp() && isAndroidOrSamsungTouchDevice()) {
+      return 64;
+    }
+    return 0;
+  }
+
+  function syncViewportAndScreenLift() {
+    const vv = window.visualViewport;
+    const h = vv && vv.height ? Math.round(vv.height) : window.innerHeight;
+    if (h > 0) {
+      document.documentElement.style.setProperty("--app-height", `${h}px`);
+    }
+    const liftPx = computeEffectiveBottomLiftPx();
+    document.documentElement.style.setProperty("--bottom-safe-lift", `${liftPx}px`);
+
+    const topLabel = document.getElementById("topLiftLabel");
+    if (topLabel) {
+      topLabel.textContent = screenLiftSetting === "auto"
+        ? (liftPx > 0 ? `Auto +${liftPx}` : "Fit")
+        : (liftPx > 0 ? `+${liftPx}` : "0px");
+    }
+
+    document.querySelectorAll(".screen-lift-preset-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lift === screenLiftSetting);
+    });
+
+    const hintEl = document.getElementById("screenFitHint");
+    if (hintEl) {
+      const modeDesc = screenLiftSetting === "auto"
+        ? `Auto mode active (currently applying +${liftPx}px bottom clearance on this device).`
+        : `Manual +${liftPx}px bottom clearance active on this device.`;
+      hintEl.textContent = `${modeDesc} Lifts Clear, Charge & Confirm buttons above your tablet's full-screen navigation bar or taskbar.`;
+    }
+  }
+
+  function setScreenLiftSetting(nextVal) {
+    screenLiftSetting = ["auto", "0", "32", "64", "92", "120"].includes(nextVal) ? nextVal : "auto";
+    try {
+      localStorage.setItem(STORAGE_KEYS.SCREEN_LIFT, screenLiftSetting);
+    } catch (e) {}
+    syncViewportAndScreenLift();
+  }
+
+  window.addEventListener("resize", syncViewportAndScreenLift);
+  window.addEventListener("orientationchange", () => {
+    syncViewportAndScreenLift();
+    setTimeout(syncViewportAndScreenLift, 250);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncViewportAndScreenLift);
+  }
 
   // Phase 2 live QR & Sheets state
   let staffUser = null;
@@ -2579,7 +2666,21 @@
   function populateQrSettingsForm() {
     document.getElementById("requirePinCheckbox").checked = Boolean(storeConfig.requirePin);
     updateCustomerNameRequirementUI();
+    syncViewportAndScreenLift();
   }
+
+  document.querySelectorAll(".screen-lift-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setScreenLiftSetting(btn.dataset.lift);
+    });
+  });
+
+  document.getElementById("cycleScreenLiftBtn").addEventListener("click", () => {
+    const order = ["auto", "32", "64", "92", "120", "0"];
+    const idx = order.indexOf(screenLiftSetting);
+    const next = order[(idx + 1) % order.length];
+    setScreenLiftSetting(next);
+  });
 
   document.getElementById("toggleRequireCustNameBtn").addEventListener("click", async () => {
     const nextRequired = !isCustomerNameRequired();
@@ -2870,6 +2971,7 @@
   });
 
   // Initialize
+  syncViewportAndScreenLift();
   renderCategories();
   renderMenuGrid();
   renderCart();

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Tambayan Cafe POS</title>
   <meta name="theme-color" content="#2C1A12" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -63,6 +63,7 @@
           <span class="status-dot" id="netDot"></span>
           <span id="netText">Offline-Ready</span>
         </div>
+        <button class="lock-btn" id="cycleScreenLiftBtn" title="Adjust bottom screen margin if tablet navigation bar covers bottom buttons" style="width:auto;padding:0 9px;font-size:12px;font-weight:800;gap:4px;">↕️ <span id="topLiftLabel">Fit</span></button>
         <button class="lock-btn" id="lockPosBtn" style="display:none;" title="Lock POS screen">🔒</button>
       </div>
     </header>
@@ -270,6 +271,26 @@
               <button class="btn-primary" id="printQrCardBtn" style="flex:0 0 auto;">🖨️ Print QR Standee</button>
               <a href="menu.html" target="_blank" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">👀 Preview Customer QR Page</a>
             </div>
+          </div>
+        </div>
+
+        <!-- TABLET SCREEN & BOTTOM BAR FIT (PER-DEVICE) -->
+        <div class="settings-card" id="tabletScreenFitCard">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <div>
+              <h3 style="margin:0 0 4px;font-size:17px;">📱 Tablet Bottom Screen Fit (Samsung / iPad Installed App)</h3>
+              <div style="font-size:13px;color:var(--text-muted);" id="screenFitHint">
+                Lifts bottom buttons (Clear, Charge &amp; Confirm) above your tablet's full-screen navigation bar or taskbar. Saved individually on this device.
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;" id="screenLiftPresetsRow">
+            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="auto">✨ Auto</button>
+            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="0">0px (None)</button>
+            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="32">+32px (Gesture Bar)</button>
+            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="64">+64px (Android Nav / Taskbar)</button>
+            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="92">+92px (Tall Taskbar)</button>
+            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="120">+120px (Extra Lift)</button>
           </div>
         </div>
 

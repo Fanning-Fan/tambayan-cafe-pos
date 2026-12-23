@@ -31,11 +31,12 @@ html, body {
   margin: 0;
   padding: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  background: var(--cream);
+  background: var(--espresso);
   color: var(--text);
-  height: 100vh;
-  height: 100dvh;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   user-select: none;
 }
 
@@ -50,10 +51,17 @@ input, textarea, select {
 
 /* App Shell */
 .pos-shell {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-height, 100dvh);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: max(var(--bottom-safe-lift, 0px), env(safe-area-inset-bottom, 0px));
+  background: var(--espresso);
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  height: 100dvh;
+  overflow: hidden;
 }
 
 .topbar {
@@ -300,7 +308,9 @@ input, textarea, select {
 /* Views */
 .view-panel {
   display: none;
-  flex: 1;
+  flex: 1 1 0%;
+  min-height: 0;
+  background: var(--cream);
   overflow: hidden;
 }
 
@@ -310,7 +320,9 @@ input, textarea, select {
 
 /* Register Split Layout */
 .register-main {
-  flex: 1;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -392,7 +404,8 @@ input, textarea, select {
 }
 
 .items-grid {
-  flex: 1;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   display: grid;
@@ -486,11 +499,14 @@ input, textarea, select {
 .ticket-sidebar {
   width: 350px;
   max-width: 42vw;
+  height: 100%;
+  min-height: 0;
   background: #fff;
   border-left: 1.5px solid var(--border);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .ticket-header {
@@ -500,6 +516,7 @@ input, textarea, select {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .customer-row {
@@ -549,7 +566,8 @@ input, textarea, select {
 }
 
 .cart-list {
-  flex: 1;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 10px 14px;
@@ -668,11 +686,12 @@ input, textarea, select {
 
 .ticket-footer {
   border-top: 1.5px solid var(--border);
-  padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 14px 12px;
   background: #fdfbf8;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
 .discount-row {
@@ -748,7 +767,8 @@ input, textarea, select {
 
 /* Full-width pages (Orders, Sales, Menu & QR) */
 .page-scroll {
-  flex: 1;
+  flex: 1 1 0%;
+  min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 16px 20px 36px;
@@ -1183,12 +1203,15 @@ th {
 /* Modals */
 .modal-backdrop {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-height, 100dvh);
   background: rgba(25, 14, 9, 0.55);
   display: none;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(16px + max(var(--bottom-safe-lift, 0px), env(safe-area-inset-bottom, 0px)));
   z-index: 100;
 }
 
@@ -1201,7 +1224,7 @@ th {
   border-radius: 18px;
   width: 100%;
   max-width: 500px;
-  max-height: 90vh;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1440,6 +1463,65 @@ th {
 .change-banner.insufficient {
   background: var(--red-bg);
   color: var(--red);
+}
+
+.screen-lift-preset-btn {
+  min-height: 40px;
+  padding: 8px 13px;
+  font-size: 13px;
+}
+
+.screen-lift-preset-btn.active {
+  background: var(--espresso);
+  color: #fff;
+  border-color: var(--espresso);
+}
+
+/* Landscape Tablet Compact Vertical Fit */
+@media (max-height: 760px) {
+  .topbar {
+    padding: 7px 14px;
+  }
+  .nav-tab {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+  .ticket-header {
+    padding: 8px 11px;
+    gap: 5px;
+  }
+  .customer-input {
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+  .cart-list {
+    padding: 8px 12px;
+  }
+  .ticket-footer {
+    padding: 8px 12px 10px;
+    gap: 6px;
+  }
+  .btn-primary,
+  .btn-secondary {
+    min-height: 42px;
+    padding: 9px 13px;
+  }
+  .total-line.grand {
+    font-size: 17.5px;
+  }
+}
+
+/* Ultra-short height fallback (on-screen keyboard open or split-screen) */
+@media (max-height: 540px) {
+  .ticket-sidebar {
+    overflow-y: auto;
+  }
+  .cart-list {
+    flex: 0 0 auto;
+    min-height: 110px;
+    max-height: 220px;
+  }
 }
 
 /* Portrait Tablet / Narrow Screen Adaptation */
