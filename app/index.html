@@ -31,7 +31,7 @@
       <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--text-muted);">
         Customer looking for our menu?<br />
         <a href="menu.html" style="color:var(--caramel-dark);font-weight:800;text-decoration:none;display:inline-block;margin-top:4px;">📖 Open Digital Menu &rarr;</a>
-        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.26</button></div>
+        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.27</button></div>
       </div>
     </div>
   </div>
@@ -43,7 +43,7 @@
         <div class="brand-logo">☕</div>
         <div>
           <div class="brand-title">TAMBAYAN CAFE</div>
-          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.26</button></div>
+          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.27</button></div>
         </div>
       </div>
 
@@ -93,6 +93,15 @@
 
         <div class="cat-strip" id="categoryStrip"></div>
         <div class="items-grid" id="itemsGrid"></div>
+
+        <!-- Non-intrusive post-order toast so staff can jot a Customer Note right after an order goes through -->
+        <div class="post-order-toast" id="postOrderToast" style="display:none;">
+          <div class="post-order-toast-text" id="postOrderToastText">✅ Order queued</div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <button type="button" class="post-order-note-btn" id="postOrderNoteBtn">📝 + Customer Note</button>
+            <button type="button" class="post-order-close-btn" id="postOrderCloseBtn" aria-label="Dismiss">✕</button>
+          </div>
+        </div>
       </div>
 
       <aside class="ticket-sidebar">
@@ -585,6 +594,46 @@
       <div class="modal-foot">
         <button class="btn-secondary" id="cancelSheetsSetupBtn">Cancel</button>
         <button class="btn-primary" id="saveSheetsConfigBtn">💾 Save &amp; Sync All Orders</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- STAFF CUSTOMER NOTE MODAL (Add/edit notes about a customer after an order goes through) -->
+  <div class="modal-backdrop" id="customerNoteModal">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="customerNoteModalTitle">📝 Customer Note</h3>
+        <button class="modal-close" id="closeCustomerNoteModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div style="font-size:12.5px;color:var(--text-muted);line-height:1.4;">
+          Staff-only note to help organize seating, preferences, or reminders about this customer (never shown on customer QR phones).
+        </div>
+        <div id="pastCustomerNoteHint" class="past-cust-note-hint" style="display:none;">
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:11px;font-weight:800;color:var(--caramel-dark);text-transform:uppercase;letter-spacing:0.3px;">Earlier note for this customer</div>
+            <div id="pastCustomerNoteText" style="font-size:13px;color:var(--text);margin-top:2px;word-break:break-word;"></div>
+          </div>
+          <button type="button" class="btn-secondary" id="usePastCustomerNoteBtn" style="min-height:32px;padding:4px 10px;font-size:12px;flex-shrink:0;">Use</button>
+        </div>
+        <div>
+          <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">Quick tags (tap to insert):</div>
+          <div class="cust-note-chips" id="customerNoteChips">
+            <button type="button" class="cust-note-chip" data-chip="Spot: ">📍 Spot / Table</button>
+            <button type="button" class="cust-note-chip" data-chip="Wearing: ">👕 Wearing</button>
+            <button type="button" class="cust-note-chip" data-chip="Prefers: ">⭐ Preference</button>
+            <button type="button" class="cust-note-chip" data-chip="Reminder: ">📌 Reminder</button>
+          </div>
+        </div>
+        <div>
+          <label class="mod-group-title" for="customerNoteTextarea" style="display:block;">Note about Customer / Order</label>
+          <textarea id="customerNoteTextarea" class="customer-input" rows="3" style="width:100%;resize:vertical;font-family:inherit;line-height:1.4;" placeholder="e.g. Sitting by pickleball court, white hoodie, likes less sweet, left umbrella..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary" id="clearCustomerNoteBtn" style="color:var(--red);border-color:#f1c2be;display:none;">Clear</button>
+        <button type="button" class="btn-secondary" id="cancelCustomerNoteBtn">Cancel</button>
+        <button type="button" class="btn-primary" id="saveCustomerNoteBtn">💾 Save Note</button>
       </div>
     </div>
   </div>

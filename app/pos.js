@@ -235,6 +235,9 @@
 
   // Checkout state
   let selectedPayMethod = "Cash";
+  let noteModalOrderId = null;
+  let postOrderToastOrderId = null;
+  let postOrderToastTimer = null;
 
   function loadMenu() {
     try {
@@ -2027,6 +2030,7 @@
     const change = selectedPayMethod === "Cash" && collectNow > 0.005 ? Math.max(0, rawTendered - collectNow) : 0;
     const tendered = selectedPayMethod === "Cash" ? grandTotal + change : grandTotal;
 
+    let confirmedOrderRef = null;
     if (editingQrOrder) {
       const paidEdit = isAlreadyPaidOrder(editingQrOrder);
       const nextStatus = paidEdit
@@ -2061,6 +2065,7 @@
       if (Cloud.isConfigured && staffUser) {
         Cloud.upsertOrder(updated).catch(() => {});
       }
+      confirmedOrderRef = updated;
       editingQrOrder = null;
     } else {
       const newOrder = {
@@ -2069,6 +2074,7 @@
         orderNumber: seqNum,
         customerName,
         orderType,
+        customerNote: "",
         items: JSON.parse(JSON.stringify(cart)),
         subtotal,
         takeoutBoxes: boxes,
@@ -2091,6 +2097,7 @@
       if (Cloud.isConfigured && staffUser) {
         Cloud.upsertOrder(newOrder).catch(() => {});
       }
+      confirmedOrderRef = newOrder;
     }
 
     cart = [];
@@ -2101,8 +2108,151 @@
     document.getElementById("customDiscountRow").style.display = "none";
     document.getElementById("checkoutModal").classList.remove("open");
     renderCart();
+    if (confirmedOrderRef) {
+      showPostOrderNoteToast(confirmedOrderRef);
+    }
     if (document.getElementById("tab-orders").classList.contains("active")) {
       renderOrders();
+    }
+  });
+
+  // Staff Customer Note Modal & Post-Order Toast Helpers
+  function hidePostOrderNoteToast() {
+    const toast = document.getElementById("postOrderToast");
+    if (toast) toast.style.display = "none";
+    postOrderToastOrderId = null;
+    if (postOrderToastTimer) {
+      clearTimeout(postOrderToastTimer);
+      postOrderToastTimer = null;
+    }
+  }
+
+  function showPostOrderNoteToast(ord) {
+    if (!ord || !ord.id) return;
+    const toast = document.getElementById("postOrderToast");
+    const txt = document.getElementById("postOrderToastText");
+    const btn = document.getElementById("postOrderNoteBtn");
+    if (!toast || !txt || !btn) return;
+    postOrderToastOrderId = ord.id;
+    const numLabel = ord.orderNumber ? `#${ord.orderNumber}` : "Order";
+    txt.textContent = `✅ ${numLabel} (${ord.customerName}) queued`;
+    btn.textContent = ord.customerNote ? "📝 Edit Customer Note" : "📝 + Customer Note";
+    toast.style.display = "flex";
+    if (postOrderToastTimer) clearTimeout(postOrderToastTimer);
+    postOrderToastTimer = setTimeout(hidePostOrderNoteToast, 8500);
+  }
+
+  function findEarlierCustomerNote(ord) {
+    if (!ord || !ord.customerName) return "";
+    const norm = String(ord.customerName).trim().toLowerCase();
+    if (norm.length < 2 || /^(walk[- ]?in.*|guest.*|customer.*|unnamed.*)$/.test(norm)) return "";
+    for (let i = 0; i < orders.length; i++) {
+      const other = orders[i];
+      if (!other || other.id === ord.id || !other.customerNote) continue;
+      if (String(other.customerName || "").trim().toLowerCase() === norm) {
+        return String(other.customerNote).trim();
+      }
+    }
+    return "";
+  }
+
+  function renderOrderCustomerNoteBlock(o) {
+    const note = String((o && o.customerNote) || "").trim();
+    if (note) {
+      return `<button type="button" class="customer-note-box" data-custnote="${escapeHtml(o.id)}" title="Tap to edit customer note">
+        <span><strong>📝 Note:</strong> ${escapeHtml(note)}</span>
+        <span style="font-size:11.5px;font-weight:800;color:var(--caramel-dark);flex-shrink:0;">✏️ Edit</span>
+      </button>`;
+    }
+    return `<button type="button" class="customer-note-add-btn" data-custnote="${escapeHtml(o.id)}" title="Add a staff note about this customer">📝 + Add customer note</button>`;
+  }
+
+  function openCustomerNoteModal(orderId) {
+    const ord = orders.find((x) => x.id === orderId);
+    if (!ord) return;
+    hidePostOrderNoteToast();
+    noteModalOrderId = ord.id;
+    const numStr = ord.orderNumber ? ` (#${ord.orderNumber})` : "";
+    document.getElementById("customerNoteModalTitle").textContent = `📝 Note — ${ord.customerName}${numStr}`;
+    const textarea = document.getElementById("customerNoteTextarea");
+    const currNote = String(ord.customerNote || "").trim();
+    textarea.value = currNote;
+
+    const clearBtn = document.getElementById("clearCustomerNoteBtn");
+    clearBtn.style.display = currNote ? "inline-flex" : "none";
+
+    const earlier = findEarlierCustomerNote(ord);
+    const hintWrap = document.getElementById("pastCustomerNoteHint");
+    const hintTxt = document.getElementById("pastCustomerNoteText");
+    if (earlier && earlier !== currNote) {
+      hintTxt.textContent = earlier;
+      hintWrap.style.display = "flex";
+    } else {
+      hintWrap.style.display = "none";
+    }
+
+    document.getElementById("customerNoteModal").classList.add("open");
+    setTimeout(() => textarea.focus(), 60);
+  }
+
+  function closeCustomerNoteModal() {
+    document.getElementById("customerNoteModal").classList.remove("open");
+    noteModalOrderId = null;
+  }
+
+  function saveCurrentCustomerNote(nextText) {
+    if (!noteModalOrderId) return;
+    const ord = orders.find((x) => x.id === noteModalOrderId);
+    if (!ord) {
+      closeCustomerNoteModal();
+      return;
+    }
+    ord.customerNote = String(nextText || "").trim();
+    ord.updatedAt = new Date().toISOString();
+    saveOrders();
+    if (Cloud.isConfigured && staffUser) {
+      Cloud.upsertOrder(ord).catch(() => {});
+    }
+    closeCustomerNoteModal();
+    if (document.getElementById("tab-orders").classList.contains("active")) {
+      renderOrders();
+    }
+    if (document.getElementById("tab-sales").classList.contains("active")) {
+      renderSales();
+    }
+  }
+
+  document.getElementById("postOrderNoteBtn").addEventListener("click", () => {
+    if (postOrderToastOrderId) openCustomerNoteModal(postOrderToastOrderId);
+  });
+  document.getElementById("postOrderCloseBtn").addEventListener("click", hidePostOrderNoteToast);
+  document.getElementById("closeCustomerNoteModal").addEventListener("click", closeCustomerNoteModal);
+  document.getElementById("cancelCustomerNoteBtn").addEventListener("click", closeCustomerNoteModal);
+  document.getElementById("saveCustomerNoteBtn").addEventListener("click", () => {
+    saveCurrentCustomerNote(document.getElementById("customerNoteTextarea").value);
+  });
+  document.getElementById("clearCustomerNoteBtn").addEventListener("click", () => {
+    saveCurrentCustomerNote("");
+  });
+  document.getElementById("usePastCustomerNoteBtn").addEventListener("click", () => {
+    const past = document.getElementById("pastCustomerNoteText").textContent || "";
+    const ta = document.getElementById("customerNoteTextarea");
+    ta.value = ta.value.trim() ? `${ta.value.trim()} • ${past}` : past;
+    ta.focus();
+  });
+  document.querySelectorAll("#customerNoteChips [data-chip]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const prefix = chip.dataset.chip || "";
+      const ta = document.getElementById("customerNoteTextarea");
+      const cur = ta.value;
+      ta.value = cur && !/\s$/.test(cur) ? `${cur} • ${prefix}` : `${cur}${prefix}`;
+      ta.focus();
+    });
+  });
+  document.getElementById("customerNoteTextarea").addEventListener("keydown", (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+      ev.preventDefault();
+      saveCurrentCustomerNote(ev.target.value);
     }
   });
 
@@ -2216,6 +2366,7 @@
               </div>
               <span class="pill preparing">UNPAID</span>
             </div>
+            ${renderOrderCustomerNoteBlock(o)}
             <div class="qr-pay-box cash-unpaid">${payLabel}</div>
             <div class="order-items-list">${itemsHtml}</div>
             <div style="display:flex;flex-direction:column;gap:6px;margin-top:auto;">
@@ -2262,6 +2413,10 @@
           if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
           renderOrders();
         });
+      });
+
+      incGrid.querySelectorAll("button[data-custnote]").forEach((btn) => {
+        btn.addEventListener("click", () => openCustomerNoteModal(btn.dataset.custnote));
       });
     } else {
       incSec.style.display = "none";
@@ -2390,6 +2545,7 @@
             </div>
             <span class="pill ${o.status}">${o.status.toUpperCase()}</span>
           </div>
+          ${renderOrderCustomerNoteBlock(o)}
           <div class="order-items-list">${itemsHtml}</div>
           <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;">
             <span>${escapeHtml(o.paymentMethod)}${o.paymentRef ? ` (Ref ${escapeHtml(o.paymentRef)})` : ""}</span>
@@ -2462,6 +2618,10 @@
       });
     });
 
+    grid.querySelectorAll("button[data-custnote]").forEach((btn) => {
+      btn.addEventListener("click", () => openCustomerNoteModal(btn.dataset.custnote));
+    });
+
     grid.querySelectorAll("button[data-editord]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const ord = orders.find((x) => x.id === btn.dataset.editord);
@@ -2521,21 +2681,34 @@
           const summary = (o.items || []).map((i) => `${i.qty}x ${i.name}`).join(", ");
           const voided = o.status === "voided" || o.status === "declined";
           const srcTag = o.source === "qr" ? "📲 " : "";
-          return `<tr style="${voided ? "opacity:0.45;text-decoration:line-through;" : ""}">
-            <td>#${o.orderNumber || "-"} • ${t}</td>
-            <td><strong>${srcTag}${escapeHtml(o.customerName)}</strong><div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(o.orderType)}</div></td>
-            <td>${escapeHtml(summary)}</td>
-            <td>${escapeHtml(o.paymentMethod)}${o.paymentRef ? ` (${escapeHtml(o.paymentRef)})` : ""}</td>
-            <td><strong>${formatPHP(o.total)}</strong></td>
+          const cNote = String(o.customerNote || "").trim();
+          const cNoteHtml = cNote ? `<div class="sales-cust-note">📝 ${escapeHtml(cNote)}</div>` : "";
+          const noteBtnLabel = cNote ? "📝 Edit Note" : "📝 + Note";
+          return `<tr style="${voided ? "opacity:0.45;" : ""}">
+            <td style="${voided ? "text-decoration:line-through;" : ""}">#${o.orderNumber || "-"} • ${t}</td>
             <td>
-              ${voided ? escapeHtml(o.status) : `<div style="display:flex;gap:6px;">
+              <strong style="${voided ? "text-decoration:line-through;" : ""}">${srcTag}${escapeHtml(o.customerName)}</strong>
+              <div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(o.orderType)}</div>
+              ${cNoteHtml}
+            </td>
+            <td style="${voided ? "text-decoration:line-through;" : ""}">${escapeHtml(summary)}</td>
+            <td style="${voided ? "text-decoration:line-through;" : ""}">${escapeHtml(o.paymentMethod)}${o.paymentRef ? ` (${escapeHtml(o.paymentRef)})` : ""}</td>
+            <td style="${voided ? "text-decoration:line-through;" : ""}"><strong>${formatPHP(o.total)}</strong></td>
+            <td>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <button class="btn-secondary" style="min-height:32px;padding:4px 9px;font-size:12px;" data-salesnote="${o.id}">${noteBtnLabel}</button>
+                ${voided ? `<span style="font-size:12px;font-weight:700;color:var(--red);">${escapeHtml(o.status)}</span>` : `
                 <button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;" data-salesedit="${o.id}">✏️ Edit</button>
-                <button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--red);" data-void="${o.id}">Void</button>
-              </div>`}
+                <button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--red);" data-void="${o.id}">Void</button>`}
+              </div>
             </td>
           </tr>`;
         }).join("")
       : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">No transactions for this date.</td></tr>`;
+
+    document.querySelectorAll("button[data-salesnote]").forEach((btn) => {
+      btn.addEventListener("click", () => openCustomerNoteModal(btn.dataset.salesnote));
+    });
 
     document.querySelectorAll("button[data-salesedit]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2568,14 +2741,14 @@
       return;
     }
     const rows = [
-      ["Date", "Time", "Order #", "Source", "Customer Name", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Takeout Boxes", "Takeout Fee", "Discount", "Total", "Items"]
+      ["Date", "Time", "Order #", "Source", "Customer Name", "Customer Note", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Takeout Boxes", "Takeout Fee", "Discount", "Total", "Items"]
     ];
     valid.forEach((o) => {
       const t = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const itemsStr = (o.items || []).map((i) => `${i.qty}x ${i.name}${i.mods && i.mods.length ? " (" + i.mods.join("/") + ")" : ""}`).join("; ");
       const boxCount = o.takeoutBoxes || (o.takeoutFee ? Math.round(o.takeoutFee / BOX_UNIT_PRICE) : 0);
       rows.push([
-        o.dateStr, t, o.orderNumber || "", o.source || "pos", o.customerName, o.orderType, o.status,
+        o.dateStr, t, o.orderNumber || "", o.source || "pos", o.customerName, o.customerNote || "", o.orderType, o.status,
         o.paymentMethod, o.paymentRef || "", o.subtotal || o.total, boxCount, o.takeoutFee || 0, o.discount || 0, o.total, itemsStr
       ]);
     });
@@ -2684,6 +2857,15 @@
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timeoutId = controller ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : null;
     try {
+      const ordersPayload = toSync.map((o) => {
+        const refClean = String(o.paymentRef || "").trim();
+        const cNoteClean = String(o.customerNote || "").trim();
+        const combinedRef = [refClean, cNoteClean ? `📝 ${cNoteClean}` : ""].filter(Boolean).join(" • ");
+        return Object.assign({}, o, {
+          customerNote: cNoteClean,
+          paymentRef: combinedRef
+        });
+      });
       const fetchOpts = {
         method: "POST",
         mode: "cors",
@@ -2691,7 +2873,7 @@
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           syncSecret: sheetsConfig.syncSecret || "",
-          orders: toSync
+          orders: ordersPayload
         })
       };
       if (controller) fetchOpts.signal = controller.signal;
@@ -3344,7 +3526,7 @@
 
   // Initialize
   (function initVersionBadges() {
-    const ver = window.TAMBAYAN_APP_VERSION || "v1.26";
+    const ver = window.TAMBAYAN_APP_VERSION || "v1.27";
     document.querySelectorAll("[data-app-version]").forEach((el) => {
       el.textContent = ver;
       el.addEventListener("click", () => {

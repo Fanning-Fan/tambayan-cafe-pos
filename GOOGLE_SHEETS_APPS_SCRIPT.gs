@@ -177,6 +177,11 @@ function doPost(e) {
         : "";
 
       const boxes = Number(o.takeoutBoxes) || (o.takeoutFee ? Math.round(Number(o.takeoutFee) / 10) : 0);
+      const rawRef = String(o.paymentRef || "").trim();
+      const rawCustNote = String(o.customerNote || "").trim();
+      const refAndNote = rawCustNote && rawRef.indexOf(rawCustNote) === -1
+        ? [rawRef, "📝 " + rawCustNote].filter(Boolean).join(" • ")
+        : rawRef;
       const rowArr = [
         dateStr,
         timeStr,
@@ -186,7 +191,7 @@ function doPost(e) {
         o.orderType || "Dine-In",
         statusUp,
         o.paymentMethod || "Cash",
-        o.paymentRef || "",
+        refAndNote,
         itemsText,
         Number(o.subtotal) || 0,
         boxes,
@@ -354,7 +359,7 @@ function ensureTransactionsTab_(ss) {
     "Order Type",
     "Status",
     "Payment Method",
-    "Payment Ref",
+    "Ref / Customer Note",
     "Items Ordered",
     "Items Subtotal (₱)",
     "Takeout Boxes",
@@ -364,7 +369,7 @@ function ensureTransactionsTab_(ss) {
     "Last Synced",
     "Order ID"
   ];
-  const widths = [105, 90, 82, 112, 155, 98, 112, 128, 115, 355, 132, 108, 122, 112, 138, 152, 195];
+  const widths = [105, 90, 82, 112, 155, 98, 112, 128, 195, 355, 132, 108, 122, 112, 138, 152, 195];
 
   const banner = sh.getRange(1, 1, 1, headers.length);
   banner.merge();
@@ -489,7 +494,7 @@ function writeTransactionsStyled_(txSheet, existingValues) {
   txSheet.setRowHeights(3, n, 28);
   txSheet.getRange(3, 1, n, 4).setHorizontalAlignment("center");
   txSheet.getRange(3, 6, n, 3).setHorizontalAlignment("center");
-  txSheet.getRange(3, 10, n, 1).setWrap(true);
+  txSheet.getRange(3, 9, n, 2).setWrap(true);
   txSheet.getRange(3, 11, n, 1).setNumberFormat(PESO_FMT);
   txSheet.getRange(3, 12, n, 1).setNumberFormat(INT_FMT).setHorizontalAlignment("center");
   txSheet.getRange(3, 13, n, 3).setNumberFormat(PESO_FMT);

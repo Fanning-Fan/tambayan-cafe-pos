@@ -743,7 +743,7 @@
 
   // Init
   (function initVersionBadges() {
-    const ver = window.TAMBAYAN_APP_VERSION || "v1.26";
+    const ver = window.TAMBAYAN_APP_VERSION || "v1.27";
     document.querySelectorAll("[data-app-version]").forEach((el) => {
       el.textContent = ver;
       el.addEventListener("click", () => {
