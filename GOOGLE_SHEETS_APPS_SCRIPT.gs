@@ -1222,9 +1222,12 @@ function populateChartDataFormulas_(sh) {
 
   sh.getRange("AH1:AJ1").setValues([["Customer", "Orders", "Total Spend (₱)"]]);
   sh.getRange("AH2").setFormula("=IFERROR(ARRAY_CONSTRAIN(FILTER({AB2:AB500, AC2:AC500, AD2:AD500}, AB2:AB500<>\"\"), 10, 3))");
+  sh.getRange("AD2:AE500").setNumberFormat("₱#,##0");
+  sh.getRange("AJ2:AJ11").setNumberFormat("₱#,##0");
 
   sh.getRange("AH14:AJ14").setValues([["Customer", "Total Spend (₱)", "Orders"]]);
   sh.getRange("AH15").setFormula("=IFERROR(ARRAY_CONSTRAIN(SORT(FILTER({AB2:AB500, AD2:AD500, AC2:AC500}, AB2:AB500<>\"\"), 2, FALSE), 10, 3))");
+  sh.getRange("AI15:AI24").setNumberFormat("₱#,##0");
 
   sh.getRange("AL1:AM7").setValues([
     ["Metric", "Value"],
@@ -1299,13 +1302,13 @@ function paintVisualAnalyticsCanvas_(ss, visSh, dataSh) {
   visSh.getRange("B84:J84").merge().setValue("🏆  TOP 12 REPEAT REGULARS & LOYALTY LEADERBOARD (AUTO-RANKED FROM VERIFIED ORDERS)")
     .setBackground(PALETTE.roast).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
 
-  visSh.getRange("B85:J85").setValues([["Rank", "Customer Name", "", "Loyalty Tier", "Orders", "Avg Spend (₱)", "Total Lifetime Spend (₱)", "", "Last Visit"]])
+  visSh.getRange("B85:J85").setValues([["Rank", "Customer Name", "", "Loyalty Tier", "Verified Orders", "", "Avg Spend (₱)", "Total Spend (₱)", "Last Visit"]])
     .setBackground(PALETTE.latteHeader).setFontColor(PALETTE.espresso).setFontSize(10).setFontWeight("bold").setVerticalAlignment("middle");
   visSh.getRange("C85:D85").merge();
-  visSh.getRange("H85:I85").merge();
+  visSh.getRange("F85:G85").merge();
   visSh.getRange("B85").setHorizontalAlignment("center");
-  visSh.getRange("E85:F85").setHorizontalAlignment("center");
-  visSh.getRange("G85:I85").setHorizontalAlignment("right");
+  visSh.getRange("E85:G85").setHorizontalAlignment("center");
+  visSh.getRange("H85:I85").setHorizontalAlignment("right");
   visSh.getRange("J85").setHorizontalAlignment("center");
 
   for (let i = 0; i < 12; i++) {
@@ -1314,14 +1317,14 @@ function paintVisualAnalyticsCanvas_(ss, visSh, dataSh) {
     const medal = i === 0 ? "🥇 #1" : i === 1 ? "🥈 #2" : i === 2 ? "🥉 #3" : "#" + (i + 1);
     const bg = i === 0 ? PALETTE.goldRow : i === 1 ? PALETTE.silverRow : i === 2 ? PALETTE.bronzeRow : (i % 2 === 1 ? PALETTE.white : PALETTE.creamBg);
     visSh.getRange(r, 3, 1, 2).merge();
-    visSh.getRange(r, 8, 1, 2).merge();
+    visSh.getRange(r, 6, 1, 2).merge();
     visSh.getRange(r, 2, 1, 9).setBackground(bg).setVerticalAlignment("middle").setFontSize(10);
     visSh.getRange(r, 2).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", \"#" + (i + 1) + "\", \"" + medal + "\")").setHorizontalAlignment("center").setFontWeight("bold");
     visSh.getRange(r, 3).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", \"Waiting for more repeat guests...\", '_ChartData'!AB" + srcR + ")").setFontWeight("bold");
     visSh.getRange(r, 5).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", \"—\", IF('_ChartData'!AC" + srcR + ">=5, \"👑 VIP Regular\", IF('_ChartData'!AC" + srcR + ">=3, \"⭐ Loyal Regular\", IF('_ChartData'!AC" + srcR + ">=2, \"🔁 Repeat Guest\", \"🌱 First Visit\"))))").setHorizontalAlignment("center").setFontSize(9).setFontWeight("bold").setFontColor(PALETTE.roast);
     visSh.getRange(r, 6).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", 0, '_ChartData'!AC" + srcR + ")").setHorizontalAlignment("center").setNumberFormat(INT_FMT).setFontWeight("bold");
-    visSh.getRange(r, 7).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", 0, '_ChartData'!AE" + srcR + ")").setHorizontalAlignment("right").setNumberFormat(PESO_FMT);
-    visSh.getRange(r, 8).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", 0, '_ChartData'!AD" + srcR + ")").setHorizontalAlignment("right").setNumberFormat(PESO_FMT).setFontWeight("bold").setFontColor(PALETTE.sageText);
+    visSh.getRange(r, 8).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", 0, '_ChartData'!AE" + srcR + ")").setHorizontalAlignment("right").setNumberFormat(PESO_FMT);
+    visSh.getRange(r, 9).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", 0, '_ChartData'!AD" + srcR + ")").setHorizontalAlignment("right").setNumberFormat(PESO_FMT).setFontWeight("bold").setFontColor(PALETTE.sageText);
     visSh.getRange(r, 10).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", \"—\", '_ChartData'!AF" + srcR + ")").setHorizontalAlignment("center").setFontSize(9).setFontColor(PALETTE.textMuted);
   }
   visSh.getRange("B85:J97").setBorder(true, true, true, true, true, true, PALETTE.border, SpreadsheetApp.BorderStyle.SOLID);
