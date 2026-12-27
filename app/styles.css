@@ -49,12 +49,14 @@ input, textarea, select {
   user-select: text;
 }
 
-/* App Shell */
+/* App Shell — anchored to visualViewport (--vv-top / --app-height) so iOS/iPadOS keyboard panning never leaves an empty brown wall */
 .pos-shell {
   position: fixed;
-  top: 0;
-  left: 0;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
   right: 0;
+  bottom: auto;
+  width: 100%;
   height: var(--app-height, 100dvh);
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: max(var(--bottom-safe-lift, 0px), env(safe-area-inset-bottom, 0px));
@@ -92,13 +94,6 @@ input, textarea, select {
   font-size: 20px;
 }
 
-.brand-title-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-
 .brand-title {
   font-weight: 800;
   font-size: 16px;
@@ -106,41 +101,41 @@ input, textarea, select {
   line-height: 1.1;
 }
 
-.version-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  background: rgba(184, 107, 53, 0.26);
-  border: 1px solid rgba(255, 224, 189, 0.36);
-  color: #ffe6c7;
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.35px;
-  line-height: 1;
-  padding: 3px 8px;
-  border-radius: 999px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.15s ease, transform 0.12s ease;
-}
-
-.version-pill:hover {
-  background: rgba(184, 107, 53, 0.42);
-}
-
-.version-pill:active {
-  transform: scale(0.95);
-}
-
-.version-pill.on-light {
-  background: #fff3e3;
-  border-color: #ebd0b0;
-  color: var(--caramel-dark);
-}
-
 .brand-sub {
   font-size: 11px;
   opacity: 0.78;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.version-tag {
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.55;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 2px;
+  margin: 0;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.version-tag:hover,
+.version-tag:active {
+  opacity: 0.9;
+}
+
+.version-tag.on-light {
+  color: var(--text-muted);
+  opacity: 0.5;
+  font-size: 10.5px;
 }
 
 .nav-tabs {
@@ -204,13 +199,20 @@ input, textarea, select {
 /* Phase 2: Staff Lock Screen, Top QR Toggle & Incoming QR Alerts */
 .lock-overlay {
   position: fixed;
-  inset: 0;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  right: 0;
+  bottom: auto;
+  width: 100%;
+  height: var(--app-height, 100dvh);
   z-index: 500;
   background: linear-gradient(145deg, #2c1a12 0%, #44291d 100%);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .lock-card {
@@ -1242,9 +1244,11 @@ th {
 /* Modals */
 .modal-backdrop {
   position: fixed;
-  top: 0;
-  left: 0;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
   right: 0;
+  bottom: auto;
+  width: 100%;
   height: var(--app-height, 100dvh);
   background: rgba(25, 14, 9, 0.55);
   display: none;
@@ -1277,6 +1281,7 @@ th {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .modal-head h3 {
@@ -1303,7 +1308,10 @@ th {
 
 .modal-body {
   padding: 16px 18px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1315,6 +1323,85 @@ th {
   display: flex;
   gap: 10px;
   background: #fdfbf8;
+  flex-shrink: 0;
+}
+
+/* iPad / Tablet Virtual Keyboard Open State — maximizes visible typing area above keyboard */
+html.keyboard-open .pos-shell {
+  padding-bottom: 0px;
+}
+
+html.keyboard-open .topbar {
+  padding: 5px 12px;
+}
+
+html.keyboard-open .nav-tab {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+html.keyboard-open .modal-backdrop {
+  padding: 6px 14px;
+}
+
+html.keyboard-open .modal-head {
+  padding: 9px 16px;
+}
+
+html.keyboard-open .modal-head h3 {
+  font-size: 16px;
+}
+
+html.keyboard-open .modal-body {
+  padding: 12px 16px;
+}
+
+html.keyboard-open .modal-foot {
+  padding: 8px 16px;
+}
+
+html.keyboard-open .modal-foot .btn-primary,
+html.keyboard-open .modal-foot .btn-secondary {
+  min-height: 40px;
+  padding: 8px 14px;
+}
+
+html.keyboard-open .ticket-sidebar {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.keyboard-open .ticket-sidebar .cart-list {
+  flex: 1 0 auto;
+  min-height: 64px;
+  overflow-y: visible;
+}
+
+html.keyboard-open .lock-overlay {
+  align-items: flex-start;
+  padding: 12px 16px;
+}
+
+/* Prevent iOS/iPadOS Safari & Standalone PWA from auto-zooming & panning when focusing inputs < 16px */
+@supports (-webkit-touch-callout: none) {
+  input[type="text"],
+  input[type="number"],
+  input[type="password"],
+  input[type="search"],
+  input[type="tel"],
+  input[type="url"],
+  input[type="email"],
+  input:not([type]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+
+  #staffPinInput,
+  #cashTenderedInput {
+    font-size: 18px !important;
+  }
 }
 
 .mod-group-title {

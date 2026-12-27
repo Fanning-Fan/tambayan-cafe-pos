@@ -743,18 +743,18 @@
 
   // Init
   (function initVersionBadges() {
-    const ver = window.TAMBAYAN_APP_VERSION || "v1.25";
+    const ver = window.TAMBAYAN_APP_VERSION || "v1.26";
     document.querySelectorAll("[data-app-version]").forEach((el) => {
-      el.textContent = `✨ ${ver}`;
+      el.textContent = ver;
       el.addEventListener("click", () => {
-        el.textContent = "🔄 Checking...";
+        el.textContent = "checking...";
         const finish = () => {
           setTimeout(() => {
-            el.textContent = `✓ ${ver}`;
+            el.textContent = `${ver} ok`;
             setTimeout(() => {
-              el.textContent = `✨ ${ver}`;
-            }, 1800);
-          }, 700);
+              el.textContent = ver;
+            }, 1600);
+          }, 600);
         };
         if ("serviceWorker" in navigator) {
           navigator.serviceWorker.getRegistration().then((reg) => (reg ? reg.update() : null)).then(finish).catch(finish);

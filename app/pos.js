@@ -94,20 +94,62 @@
     return 0;
   }
 
+  function isEditableInput(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    if (tag === "TEXTAREA") return !el.disabled && !el.readOnly;
+    if (tag === "INPUT") {
+      const t = (el.type || "text").toLowerCase();
+      const nonKeyboard = ["button", "checkbox", "radio", "range", "file", "submit", "reset", "color", "hidden", "image"];
+      return !nonKeyboard.includes(t) && !el.disabled && !el.readOnly;
+    }
+    return el.isContentEditable === true;
+  }
+
+  function keepFocusedInputVisible() {
+    const el = document.activeElement;
+    if (!isEditableInput(el)) return;
+    const container = el.closest(".modal-body, .page-scroll, .ticket-sidebar, .lock-overlay");
+    if (!container) return;
+    const cRect = container.getBoundingClientRect();
+    const eRect = el.getBoundingClientRect();
+    if (cRect.height <= 0) return;
+    const pad = 14;
+    if (eRect.top < cRect.top + pad || eRect.bottom > cRect.bottom - pad) {
+      const targetOffset = (eRect.top - cRect.top) - Math.max(12, (cRect.height - eRect.height) / 2);
+      container.scrollTop = Math.max(0, container.scrollTop + targetOffset);
+    }
+  }
+
   function syncViewportAndScreenLift() {
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0);
+    }
     const vv = window.visualViewport;
-    const h = vv && vv.height ? Math.round(vv.height) : window.innerHeight;
+    const layoutH = window.innerHeight || document.documentElement.clientHeight || 0;
+    const h = vv && vv.height ? Math.round(vv.height) : layoutH;
+    const vvTop = vv && typeof vv.offsetTop === "number" ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+    const vvLeft = vv && typeof vv.offsetLeft === "number" ? Math.max(0, Math.round(vv.offsetLeft)) : 0;
+
     if (h > 0) {
       document.documentElement.style.setProperty("--app-height", `${h}px`);
     }
-    const liftPx = computeEffectiveBottomLiftPx();
-    document.documentElement.style.setProperty("--bottom-safe-lift", `${liftPx}px`);
+    document.documentElement.style.setProperty("--vv-top", `${vvTop}px`);
+    document.documentElement.style.setProperty("--vv-left", `${vvLeft}px`);
+
+    const activeEditable = isEditableInput(document.activeElement);
+    const keyboardOpen = (layoutH - h > 130) || (activeEditable && (vvTop > 16 || (h > 0 && h < 500)));
+    document.documentElement.classList.toggle("keyboard-open", keyboardOpen);
+
+    const configuredLiftPx = computeEffectiveBottomLiftPx();
+    const activeLiftPx = keyboardOpen ? 0 : configuredLiftPx;
+    document.documentElement.style.setProperty("--bottom-safe-lift", `${activeLiftPx}px`);
 
     const topLabel = document.getElementById("topLiftLabel");
     if (topLabel) {
       topLabel.textContent = screenLiftSetting === "auto"
-        ? (liftPx > 0 ? `Auto +${liftPx}` : "Fit")
-        : (liftPx > 0 ? `+${liftPx}` : "0px");
+        ? (configuredLiftPx > 0 ? `Auto +${configuredLiftPx}` : "Fit")
+        : (configuredLiftPx > 0 ? `+${configuredLiftPx}` : "0px");
     }
 
     document.querySelectorAll(".screen-lift-preset-btn").forEach((btn) => {
@@ -117,8 +159,8 @@
     const hintEl = document.getElementById("screenFitHint");
     if (hintEl) {
       const modeDesc = screenLiftSetting === "auto"
-        ? `Auto mode active (currently applying +${liftPx}px bottom clearance on this device).`
-        : `Manual +${liftPx}px bottom clearance active on this device.`;
+        ? `Auto mode active (currently applying +${configuredLiftPx}px bottom clearance on this device).`
+        : `Manual +${configuredLiftPx}px bottom clearance active on this device.`;
       hintEl.textContent = `${modeDesc} Lifts Clear, Charge & Confirm buttons above your tablet's full-screen navigation bar or taskbar.`;
     }
   }
@@ -132,13 +174,37 @@
   }
 
   window.addEventListener("resize", syncViewportAndScreenLift);
+  window.addEventListener("scroll", syncViewportAndScreenLift, { passive: true });
   window.addEventListener("orientationchange", () => {
     syncViewportAndScreenLift();
     setTimeout(syncViewportAndScreenLift, 250);
   });
   if (window.visualViewport) {
-    window.visualViewport.addEventListener("resize", syncViewportAndScreenLift);
+    window.visualViewport.addEventListener("resize", () => {
+      syncViewportAndScreenLift();
+      keepFocusedInputVisible();
+    });
+    window.visualViewport.addEventListener("scroll", () => {
+      syncViewportAndScreenLift();
+      keepFocusedInputVisible();
+    });
   }
+  document.addEventListener("focusin", (ev) => {
+    if (!isEditableInput(ev.target)) return;
+    syncViewportAndScreenLift();
+    setTimeout(() => {
+      syncViewportAndScreenLift();
+      keepFocusedInputVisible();
+    }, 90);
+    setTimeout(() => {
+      syncViewportAndScreenLift();
+      keepFocusedInputVisible();
+    }, 300);
+  });
+  document.addEventListener("focusout", () => {
+    setTimeout(syncViewportAndScreenLift, 60);
+    setTimeout(syncViewportAndScreenLift, 300);
+  });
 
   // Phase 2 live QR & Sheets state
   let staffUser = null;
@@ -3278,18 +3344,18 @@
 
   // Initialize
   (function initVersionBadges() {
-    const ver = window.TAMBAYAN_APP_VERSION || "v1.25";
+    const ver = window.TAMBAYAN_APP_VERSION || "v1.26";
     document.querySelectorAll("[data-app-version]").forEach((el) => {
-      el.textContent = `✨ ${ver}`;
+      el.textContent = ver;
       el.addEventListener("click", () => {
-        el.textContent = "🔄 Checking...";
+        el.textContent = "checking...";
         const finish = () => {
           setTimeout(() => {
-            el.textContent = `✓ ${ver}`;
+            el.textContent = `${ver} ok`;
             setTimeout(() => {
-              el.textContent = `✨ ${ver}`;
-            }, 1800);
-          }, 700);
+              el.textContent = ver;
+            }, 1600);
+          }, 600);
         };
         if ("serviceWorker" in navigator) {
           navigator.serviceWorker.getRegistration().then((reg) => (reg ? reg.update() : null)).then(finish).catch(finish);
