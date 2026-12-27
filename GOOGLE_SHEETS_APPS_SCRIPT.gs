@@ -4,8 +4,10 @@
  * Automatically creates & updates 5 color-coded, easy-on-the-eyes tabs whenever the POS has Wi-Fi:
  *   1. Sales Overview   — At-a-glance period dashboard with clickable From/To calendar date pickers,
  *                         color-coded KPI cards, period comparisons, and live period-filtered charts.
- *   2. Visual Analytics — Clean 6-chart Bento analytics dashboard + 4 smart insight cards (Peak Hour,
- *                         Record Day, #1 Menu Category, Dine-In vs. Takeout split).
+ *   2. Visual Analytics — Clean 8-chart Bento analytics dashboard + 8 smart insight cards (Peak Hour,
+ *                         Record Day, #1 Menu Category, Dine-In vs. Takeout split, #1 Most Repeat
+ *                         Customer, #1 VIP Customer by Spend, Repeat Regulars, and Repeat Revenue)
+ *                         plus a live Top 12 Repeat Regulars Leaderboard.
  *   3. Daily Summary    — Day-by-day sales, order channels (Counter vs QR), payment split, takeout boxes & discounts.
  *   4. Transactions     — Full order-by-order ledger (edits & voids update existing rows in place by Order ID).
  *   5. Best Sellers     — Ranked item performance with side-by-side Revenue vs. Unit Volume top-10 charts.
@@ -1213,12 +1215,32 @@ function populateChartDataFormulas_(sh) {
   sh.getRange(42, 21, catRows.length, 3).setValues(catRows);
   sh.getRange("U27:W27").setValues([["Menu Category", "Gross Sales (₱)", "Units Sold"]]);
   sh.getRange("U28").setFormula("=IFERROR(SORT(FILTER(U42:W54, V42:V54>0), 2, FALSE))");
+
+  // Repeat Customers & VIP Loyalty Engine (Cols AB:AM — case-insensitive, excludes voids & 1-letter/unnamed placeholders)
+  sh.getRange("AB1:AF1").setValues([["Customer Name", "Verified Orders", "Total Spend (₱)", "Avg Order (₱)", "Last Visit"]]);
+  sh.getRange("AB2").setFormula("=IFERROR(LET(rawNames, ARRAYFORMULA(REGEXREPLACE(TRIM(TO_TEXT('Transactions'!E3:E5000)), \"\\s+\", \" \")), statuses, ARRAYFORMULA(TRIM(TO_TEXT('Transactions'!G3:G5000))), totals, ARRAYFORMULA(N('Transactions'!O3:O5000)), dates, ARRAYFORMULA(TEXT('Transactions'!A3:A5000, \"yyyy-mm-dd\")), valid, ARRAYFORMULA((statuses<>\"VOIDED\")*(statuses<>\"\")*(LEN(rawNames)>=2)*NOT(REGEXMATCH(LOWER(rawNames), \"^(walk[- ]?in.*|guest.*|customer.*|unnamed.*|none|n/a|-+)$\"))), cleanTbl, FILTER({ARRAYFORMULA(PROPER(rawNames)), totals, dates}, valid), QUERY(cleanTbl, \"select Col1, count(Col1), sum(Col2), avg(Col2), max(Col3) group by Col1 order by count(Col1) desc, sum(Col2) desc label count(Col1) '', sum(Col2) '', avg(Col2) '', max(Col3) ''\", 0)))");
+
+  sh.getRange("AH1:AJ1").setValues([["Customer", "Orders", "Total Spend (₱)"]]);
+  sh.getRange("AH2").setFormula("=IFERROR(ARRAY_CONSTRAIN(FILTER({AB2:AB500, AC2:AC500, AD2:AD500}, AB2:AB500<>\"\"), 10, 3))");
+
+  sh.getRange("AH14:AJ14").setValues([["Customer", "Total Spend (₱)", "Orders"]]);
+  sh.getRange("AH15").setFormula("=IFERROR(ARRAY_CONSTRAIN(SORT(FILTER({AB2:AB500, AD2:AD500, AC2:AC500}, AB2:AB500<>\"\"), 2, FALSE), 10, 3))");
+
+  sh.getRange("AL1:AM7").setValues([
+    ["Metric", "Value"],
+    ["Unique Named Customers", "=COUNTA(AB2:AB500)"],
+    ["Repeat Regulars (2+ Orders)", "=COUNTIF(AC2:AC500, \">=2\")"],
+    ["Orders from Repeat Regulars", "=SUMIF(AC2:AC500, \">=2\", AC2:AC500)"],
+    ["Revenue from Repeat Regulars", "=SUMIF(AC2:AC500, \">=2\", AD2:AD500)"],
+    ["Top Repeat Regular Label", "=IF(AB2=\"\", \"—\", AB2 & \"  •  \" & AC2 & IF(AC2=1, \" order\", \" orders\") & \" (\" & TEXT(AD2, \"₱#,##0\") & \")\")"],
+    ["Top VIP Spend Label", "=IF(AH15=\"\", \"—\", AH15 & \"  •  \" & TEXT(AI15, \"₱#,##0\") & \" (\" & AJ15 & IF(AJ15=1, \" order\", \" orders\") & \")\")"]
+  ]);
 }
 
 function paintVisualAnalyticsCanvas_(ss, visSh, dataSh) {
   const widths = [24, 140, 140, 140, 140, 20, 140, 140, 140, 140, 24];
   for (let i = 0; i < widths.length; i++) visSh.setColumnWidth(i + 1, widths[i]);
-  visSh.getRange("A1:K64").setBackground(PALETTE.creamBg).setFontFamily("Arial");
+  visSh.getRange("A1:K99").setBackground(PALETTE.creamBg).setFontFamily("Arial");
   visSh.setRowHeight(1, 14);
   visSh.setRowHeight(2, 42);
   visSh.setRowHeight(3, 26);
@@ -1234,11 +1256,23 @@ function paintVisualAnalyticsCanvas_(ss, visSh, dataSh) {
   visSh.setRowHeight(43, 14);
   visSh.setRowHeight(44, 32);
   visSh.setRowHeights(45, 16, 21);
+  visSh.setRowHeight(61, 14);
+  visSh.setRowHeight(62, 32);
+  visSh.setRowHeight(63, 12);
+  visSh.setRowHeight(64, 24);
+  visSh.setRowHeight(65, 38);
+  visSh.setRowHeight(66, 12);
+  visSh.setRowHeights(67, 16, 21);
+  visSh.setRowHeight(83, 14);
+  visSh.setRowHeight(84, 30);
+  visSh.setRowHeight(85, 28);
+  visSh.setRowHeights(86, 12, 27);
+  visSh.setRowHeight(98, 18);
 
   visSh.getRange("B2:J2").merge().setValue("📊  TAMBAYAN CAFE — VISUAL ANALYTICS & CAFE INSIGHTS")
     .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(14).setFontWeight("bold").setVerticalAlignment("middle");
   visSh.getRange("B3:J3").merge()
-    .setFormula("=\"Live Auto-Updating Charts   •   \" & 'Daily Summary'!C2 & \" Verified Orders   •   \" & TEXT('Daily Summary'!O2, \"₱#,##0.00\") & \" Net Revenue   •   Updates automatically on every POS sync\"")
+    .setFormula("=\"Live Auto-Updating Charts   •   \" & 'Daily Summary'!C2 & \" Verified Orders   •   \" & TEXT('Daily Summary'!O2, \"₱#,##0.00\") & \" Net Revenue   •   👑 Top Regular: \" & IF('_ChartData'!AB2=\"\", \"—\", '_ChartData'!AB2 & \" (\" & '_ChartData'!AC2 & \" orders)\")")
     .setBackground(PALETTE.roast).setFontColor("#EADBC8").setFontSize(10).setVerticalAlignment("middle");
   visSh.getRange("B8:J8").merge().setValue("📈  1. DAILY REVENUE MOMENTUM & PEAK CAFE HOURS")
     .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
@@ -1246,6 +1280,77 @@ function paintVisualAnalyticsCanvas_(ss, visSh, dataSh) {
     .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
   visSh.getRange("B44:J44").merge().setValue("💳  3. PAYMENT CHANNEL TRENDS & ORDER FULFILLMENT SPLIT")
     .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
+  visSh.getRange("B62:J62").merge().setValue("👑  4. CUSTOMER LOYALTY, REPEAT REGULARS & VIP SPENDERS")
+    .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
+
+  function styleVisCard(lblA1, valA1, title, formula, bg, borderCol, titleCol, valCol, valSize) {
+    const l = visSh.getRange(lblA1).merge();
+    const v = visSh.getRange(valA1).merge();
+    l.setValue(title).setBackground(bg).setFontColor(titleCol).setFontSize(9).setFontWeight("bold").setVerticalAlignment("bottom").setHorizontalAlignment("center");
+    v.setFormula(formula).setBackground(bg).setFontColor(valCol).setFontSize(valSize || 11).setFontWeight("bold").setVerticalAlignment("middle").setHorizontalAlignment("center");
+    visSh.getRange(l.getRow(), l.getColumn(), 2, 2).setBorder(true, true, true, true, false, false, borderCol, SpreadsheetApp.BorderStyle.SOLID);
+  }
+
+  styleVisCard("B64:C64", "B65:C65", "👑 #1 MOST REPEAT CUSTOMER", "='_ChartData'!AM6", PALETTE.amberBg, PALETTE.amberBorder, PALETTE.amberText, PALETTE.amberText, 12);
+  styleVisCard("D64:E64", "D65:E65", "💎 #1 VIP CUSTOMER BY SPEND", "='_ChartData'!AM7", PALETTE.sageBg, PALETTE.sageBorder, PALETTE.sageText, PALETTE.sageText, 12);
+  styleVisCard("G64:H64", "G65:H65", "🔁 REPEAT REGULARS (2+ VISITS)", "=IF('_ChartData'!AM2=0, \"—\", '_ChartData'!AM3 & \" regulars  •  \" & TEXT('_ChartData'!AM3/'_ChartData'!AM2, \"0%\") & \" of guests\")", PALETTE.caramelTint, PALETTE.caramelBorder, PALETTE.roast, PALETTE.espresso, 11);
+  styleVisCard("I64:J64", "I65:J65", "💰 SALES FROM REPEAT REGULARS", "=IF('_ChartData'!AM5=0, \"—\", TEXT('_ChartData'!AM5, \"₱#,##0\") & \"  •  \" & '_ChartData'!AM4 & \" orders\")", PALETTE.lavenderBg, PALETTE.lavenderBorder, PALETTE.lavenderText, PALETTE.lavenderText, 11);
+
+  visSh.getRange("B84:J84").merge().setValue("🏆  TOP 12 REPEAT REGULARS & LOYALTY LEADERBOARD (AUTO-RANKED FROM VERIFIED ORDERS)")
+    .setBackground(PALETTE.roast).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
+
+  visSh.getRange("B85:J85").setValues([["Rank", "Customer Name", "", "Loyalty Tier", "Orders", "Avg Spend (₱)", "Total Lifetime Spend (₱)", "", "Last Visit"]])
+    .setBackground(PALETTE.latteHeader).setFontColor(PALETTE.espresso).setFontSize(10).setFontWeight("bold").setVerticalAlignment("middle");
+  visSh.getRange("C85:D85").merge();
+  visSh.getRange("H85:I85").merge();
+  visSh.getRange("B85").setHorizontalAlignment("center");
+  visSh.getRange("E85:F85").setHorizontalAlignment("center");
+  visSh.getRange("G85:I85").setHorizontalAlignment("right");
+  visSh.getRange("J85").setHorizontalAlignment("center");
+
+  for (let i = 0; i < 12; i++) {
+    const r = 86 + i;
+    const srcR = 2 + i;
+    const medal = i === 0 ? "🥇 #1" : i === 1 ? "🥈 #2" : i === 2 ? "🥉 #3" : "#" + (i + 1);
+    const bg = i === 0 ? PALETTE.goldRow : i === 1 ? PALETTE.silverRow : i === 2 ? PALETTE.bronzeRow : (i % 2 === 1 ? PALETTE.white : PALETTE.creamBg);
+    visSh.getRange(r, 3, 1, 2).merge();
+    visSh.getRange(r, 8, 1, 2).merge();
+    visSh.getRange(r, 2, 1, 9).setBackground(bg).setVerticalAlignment("middle").setFontSize(10);
+    visSh.getRange(r, 2).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", \"#" + (i + 1) + "\", \"" + medal + "\")").setHorizontalAlignment("center").setFontWeight("bold");
+    visSh.getRange(r, 3).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", \"Waiting for more repeat guests...\", '_ChartData'!AB" + srcR + ")").setFontWeight("bold");
+    visSh.getRange(r, 5).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", \"—\", IF('_ChartData'!AC" + srcR + ">=5, \"👑 VIP Regular\", IF('_ChartData'!AC" + srcR + ">=3, \"⭐ Loyal Regular\", IF('_ChartData'!AC" + srcR + ">=2, \"🔁 Repeat Guest\", \"🌱 First Visit\"))))").setHorizontalAlignment("center").setFontSize(9).setFontWeight("bold").setFontColor(PALETTE.roast);
+    visSh.getRange(r, 6).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", 0, '_ChartData'!AC" + srcR + ")").setHorizontalAlignment("center").setNumberFormat(INT_FMT).setFontWeight("bold");
+    visSh.getRange(r, 7).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", 0, '_ChartData'!AE" + srcR + ")").setHorizontalAlignment("right").setNumberFormat(PESO_FMT);
+    visSh.getRange(r, 8).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", 0, '_ChartData'!AD" + srcR + ")").setHorizontalAlignment("right").setNumberFormat(PESO_FMT).setFontWeight("bold").setFontColor(PALETTE.sageText);
+    visSh.getRange(r, 10).setFormula("=IF('_ChartData'!AB" + srcR + "=\"\", \"—\", '_ChartData'!AF" + srcR + ")").setHorizontalAlignment("center").setFontSize(9).setFontColor(PALETTE.textMuted);
+  }
+  visSh.getRange("B85:J97").setBorder(true, true, true, true, true, true, PALETTE.border, SpreadsheetApp.BorderStyle.SOLID);
+
+  const cRepeat = visSh.newChart()
+    .setChartType(Charts.ChartType.BAR)
+    .addRange(dataSh.getRange("AH1:AI11"))
+    .setPosition(67, 2, 0, 8)
+    .setOption("title", "Most Repeat Customers — Top 10 by Order Count")
+    .setOption("subtitle", "Named regulars ranked by verified repeat orders (case-insensitive)")
+    .setOption("legend", { position: "none" })
+    .setOption("colors", ["#D97706"])
+    .setOption("width", 560)
+    .setOption("height", 320)
+    .build();
+  visSh.insertChart(cRepeat);
+
+  const cVip = visSh.newChart()
+    .setChartType(Charts.ChartType.BAR)
+    .addRange(dataSh.getRange("AH14:AI24"))
+    .setPosition(67, 7, 0, 8)
+    .setOption("title", "Top 10 VIP Customers — Highest Total Spend (₱)")
+    .setOption("subtitle", "Named customers ranked by cumulative peso spend across verified orders")
+    .setOption("legend", { position: "none" })
+    .setOption("colors", ["#2E7D32"])
+    .setOption("width", 560)
+    .setOption("height", 320)
+    .build();
+  visSh.insertChart(cVip);
 }
 
 /* ==========================================================================
