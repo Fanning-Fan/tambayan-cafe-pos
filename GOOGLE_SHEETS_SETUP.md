@@ -2,22 +2,32 @@
 
 Your POS automatically syncs every verified order, edit, and void to a color-coded, easy-on-the-eyes **Google Sheet** whenever the tablet has Wi-Fi, while keeping **`⬇️ Export CSV`** right beside it as a backup.
 
-## What Gets Created & Updated Automatically (4 Color-Coded Tabs)
+## What Gets Created & Updated Automatically (5 Color-Coded Tabs + 10 Live Charts)
 
-1. **`📊 Sales Overview` (Executive Dashboard + Custom Date-Range Filter)**
-   - **Clickable Period Filter (`From Date` → `To Date`):** Double-click either date box (`D5` or `F5`) to open Google Sheets' built-in calendar picker. All 8 color-coded KPI cards (**Total Net Sales**, **Verified Orders**, **Avg Spend per Order**, **Counter vs Phone QR**, **Cash**, **GCash**, **Maya & Bank/Card**, and **Takeout Boxes / Discounts / Voids**) recalculate **instantly** for that exact date window.
+1. **`📊 Sales Overview` (Executive Dashboard + Custom Date-Range Filter + Live Period Visuals)**
+   - **Clickable Period Filter (`From Date` → `To Date`):** Double-click either date box (`D5` or `F5`) to open Google Sheets' built-in calendar picker. All 8 color-coded KPI cards (**Total Net Sales**, **Verified Orders**, **Avg Spend per Order**, **Counter vs Phone QR**, **Cash**, **GCash**, **Maya & Bank/Card**, and **Takeout Boxes / Discounts / Voids**) AND the **2 Period Visual Snapshot charts** (**Selected Period — Daily Net Sales & Orders** combo chart + **Selected Period — Payment Method Mix** donut chart) recalculate **instantly** for that exact date window.
    - **At-a-Glance Period Comparison Table:** Compares **Today**, **Yesterday**, **Last 7 Days**, **This Month (MTD)**, **Last Month**, **Your Custom Filter**, and **All-Time Overall** side by side without touching a single filter.
    - **Top 5 Best Sellers Snapshot:** Highlights your 🥇 #1, 🥈 #2, and 🥉 #3 top-selling items right on the first screen.
 
-2. **`📅 Daily Summary`**
+2. **`📈 Visual Analytics` (Dedicated Bento-Grid Chart Dashboard + Smart Cafe Insights)**
+   - **4 Actionable Insight Cards:** Auto-highlights **Peak Rush Hour** (`8 PM • 21 orders`), **Record Single-Day Sales**, **#1 Revenue Menu Category**, and **Dine-In vs. Takeout Order Split (%)**.
+   - **6 Live Auto-Updating Charts:**
+     1. **Daily Net Sales & Order Volume** — Chronological combo chart (`₱` revenue bars + verified order count curve).
+     2. **Peak Cafe Hours (`9 AM – 10 PM`)** — Time-of-day sales & order rush pattern for staffing and kitchen prep.
+     3. **Revenue by Menu Category (`₱`)** — Ranked horizontal bar chart showing which menu categories drive gross sales.
+     4. **Top 10 Money-Making Menu Items (`₱`)** — Highest peso revenue earners on the menu.
+     5. **Daily Payment Mix** — Stacked daily breakdown across **Cash**, **GCash**, **Maya**, and **Bank / Card**.
+     6. **Fulfillment & Channel Revenue Share** — Donut breakdown across **Dine-In vs. Takeout** and **Counter POS vs. Phone QR**.
+
+3. **`📅 Daily Summary`**
    - Frozen All-Time Totals strip at the top plus day-by-day rows showing Date, Day of Week (`Mon`–`Sun`), Verified Orders, Counter vs Phone QR split, Voided count, Cash, GCash, Maya, Bank/Card, Takeout Boxes & Fees, Discounts, Avg Order Value, and **Total Net Sales (₱)**.
 
-3. **`🧾 Transactions`**
+4. **`🧾 Transactions`**
    - Every Counter POS and Phone QR order arranged newest-first with soft pastel status & payment badges (`Cash` mint, `GCash` sky blue, `Maya` teal, `Bank/Card` lavender, `COMPLETED` sage green, `VOIDED` soft rose).
    - **Edits and voids update the existing row in place by Order ID — zero duplicate rows.**
 
-4. **`🏆 Best Sellers`**
-   - Full ranked menu leaderboard showing Units Sold, Share of Units (`%`), Gross Item Sales (`₱`), and Share of Revenue (`%`).
+5. **`🏆 Best Sellers` (+ Side-by-Side Revenue vs. Volume Charts)**
+   - Full ranked menu leaderboard showing Units Sold, Share of Units (`%`), Gross Item Sales (`₱`), and Share of Revenue (`%`), paired with side-by-side **Top 10 by Gross Revenue (`₱`)** and **Top 10 by Units Sold** horizontal bar charts.
 
 ## How Offline-to-Wi-Fi Sync Works
 - If Wi-Fi drops during a rush, orders save locally on the tablet and **`📊 Sales`** displays **`🟡 X waiting for Wi-Fi`**.

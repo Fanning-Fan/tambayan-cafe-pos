@@ -3,9 +3,10 @@ intake/**/*.jpg
 intake/**/*.jpeg
 intake/**/*.png
 
-# Netlify local link state (must not be committed)
+# Netlify local link state & temp deploy zips (must not be committed)
 .netlify
 .netlify/
+deploy-*.zip
 
 # Keep sales pitch decks local/private (out of public GitHub repo)
 *.pptx

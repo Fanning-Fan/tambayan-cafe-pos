@@ -44,6 +44,7 @@
   let menuItems = loadMenu();
   let orders = loadOrders();
   let storeConfig = loadLocalStoreConfig();
+  if (window.applyTambayanCustomCategories) window.applyTambayanCustomCategories(storeConfig.customCategories);
   let sheetsConfig = loadLocalSheetsConfig();
   let selectedCategory = "all";
   let searchQuery = "";
@@ -162,6 +163,7 @@
   let pendingDraftName = "";
   let pendingDraftPrice = "";
   let pendingDraftSavePreset = false;
+  let presetEditMode = false;
   let pendingNote = "";
   let pendingQty = 1;
 
@@ -173,7 +175,12 @@
       const saved = localStorage.getItem(STORAGE_KEYS.MENU);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          if (window.upgradeTambayanMenuDefaults && window.upgradeTambayanMenuDefaults(parsed)) {
+            localStorage.setItem(STORAGE_KEYS.MENU, JSON.stringify(parsed));
+          }
+          return parsed;
+        }
       }
     } catch (e) {}
     return JSON.parse(JSON.stringify(window.TAMBAYAN_DEFAULT_MENU));
@@ -251,7 +258,8 @@
       ewalletAccountName: "Tambayan Cafe",
       ewalletNumber: "",
       ewalletQrDataUrl: "",
-      addonPresets: []
+      addonPresets: [],
+      customCategories: []
     };
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.STORE_CFG);
@@ -570,12 +578,14 @@
       renderQrTogglePill();
       populateQrSettingsForm();
       renderSavedPresetsManager();
+      refreshCategoriesEverywhere();
     });
 
     unsubMenu = Cloud.listenMenu((remoteItems) => {
       if (Array.isArray(remoteItems) && remoteItems.length > 0) {
+        const upgraded = Boolean(window.upgradeTambayanMenuDefaults && window.upgradeTambayanMenuDefaults(remoteItems));
         menuItems = remoteItems;
-        localStorage.setItem(STORAGE_KEYS.MENU, JSON.stringify(menuItems));
+        saveMenu(upgraded);
         renderMenuGrid();
         if (document.getElementById("tab-menu-qr").classList.contains("active")) {
           renderMenuManager();
@@ -676,6 +686,7 @@
   // Categories & Register Grid
   function renderCategories() {
     const strip = document.getElementById("categoryStrip");
+    if (!window.TAMBAYAN_CATEGORIES.some((c) => c.id === selectedCategory)) selectedCategory = "all";
     strip.innerHTML = window.TAMBAYAN_CATEGORIES.map((cat) => {
       const cls = cat.id === selectedCategory ? "cat-pill active" : "cat-pill";
       return `<button class="${cls}" data-cat="${cat.id}">${cat.icon} ${escapeHtml(cat.name)}</button>`;
@@ -713,9 +724,8 @@
         tagHtml = `<span class="item-tag">Hot/Iced • +Add-on</span>`;
       } else if (hasMods) {
         tagHtml = `<span class="item-tag">Options • +Add-on</span>`;
-      } else {
-        tagHtml = `<button type="button" class="item-customize-btn" data-customize="${escapeHtml(item.id)}" title="Add custom-priced additionals or substitutions">+ Add-on / Sub</button>`;
       }
+      // Plain items: no grid button — add-ons/subs are added from the order list's "+ Add-on / Sub" button.
 
       const badgeTop = item.badge && item.available && !hasMods
         ? `<div style="font-size:10.5px;font-weight:800;color:var(--caramel-dark);margin-top:2px;">★ ${escapeHtml(item.badge)}</div>`
@@ -734,15 +744,6 @@
         </div>
       `;
     }).join("");
-
-    grid.querySelectorAll(".item-customize-btn").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const item = menuItems.find((m) => m.id === btn.dataset.customize);
-        if (!item || !item.available) return;
-        openModifierModal(item, null);
-      });
-    });
 
     grid.querySelectorAll(".item-card").forEach((card) => {
       card.addEventListener("click", () => {
@@ -875,6 +876,37 @@
     saveAddonPresets(list);
   }
 
+  // Edit an existing saved preset in place (keeps its id). Returns true on success.
+  function updateAddonPreset(presetId, patch) {
+    const list = getAddonPresets();
+    const current = list.find((p) => p.id === presetId);
+    if (!current) return false;
+    const kind = (patch.kind || current.kind) === "Sub" ? "Sub" : "Add";
+    const cleanName = sanitizeExtraName(patch.name !== undefined ? patch.name : current.name);
+    if (!cleanName) {
+      alert("Please enter a name for the additional or substitution.");
+      return false;
+    }
+    const dup = list.some(
+      (p) => p.id !== presetId && p.kind === kind && String(p.name || "").toLowerCase() === cleanName.toLowerCase()
+    );
+    if (dup) {
+      alert(`A saved ${kind === "Sub" ? "substitution" : "additional"} named "${cleanName}" already exists.`);
+      return false;
+    }
+    saveAddonPresets(list.map((p) =>
+      p.id === presetId
+        ? Object.assign({}, p, {
+            kind,
+            name: cleanName,
+            price: patch.price !== undefined ? Number(patch.price) || 0 : Number(p.price) || 0,
+            scope: patch.scope || p.scope || "all"
+          })
+        : p
+    ));
+    return true;
+  }
+
   function isItemFood(entry) {
     return Boolean(window.itemNeedsTakeoutBox && window.itemNeedsTakeoutBox(entry, menuItems));
   }
@@ -890,6 +922,7 @@
     pendingDraftName = "";
     pendingDraftPrice = "";
     pendingDraftSavePreset = false;
+    presetEditMode = false;
 
     const itemMods = Array.isArray(item.modifiers) ? item.modifiers : [];
 
@@ -1048,9 +1081,29 @@
     });
     const presetsToShow = matchingPresets.length > 0 ? matchingPresets : allPresets;
 
-    const presetsHtml = presetsToShow.length > 0
+    const presetHeader = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;">
+            <span style="font-size:11.5px;font-weight:700;color:var(--text-muted);">Quick-Tap Saved Add-ons / Substitutions:</span>
+            <button type="button" class="btn-secondary" id="togglePresetEditBtn" style="min-height:28px;padding:2px 10px;font-size:12px;">${presetEditMode ? "✓ Done" : "✏️ Edit saved"}</button>
+          </div>`;
+
+    const presetsHtml = presetsToShow.length > 0 && presetEditMode
       ? `<div>
-          <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:5px;">Quick-Tap Saved Add-ons / Substitutions:</div>
+          ${presetHeader}
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            ${presetsToShow.map((p) => `
+              <div data-mpresetrow="${escapeHtml(p.id)}" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--cream);border:1.5px solid var(--border);border-radius:10px;padding:6px 8px;">
+                <button type="button" class="extra-kind-badge ${p.kind === "Sub" ? "sub" : "add"}" data-mpresetkind="${p.kind === "Sub" ? "Sub" : "Add"}" title="Tap to switch between Additional and Substitution">${p.kind === "Sub" ? "🔄 Sub" : "➕ Add"}</button>
+                <input type="text" class="customer-input" data-mpresetname value="${escapeHtml(p.name)}" style="flex:1;min-width:130px;padding:5px 8px;font-size:13.5px;" />
+                <span style="font-size:12.5px;font-weight:800;color:var(--text-muted);">₱</span>
+                <input type="number" class="customer-input" data-mpresetprice value="${Number(p.price) || 0}" step="1" style="width:74px;padding:5px 7px;font-size:13.5px;text-align:right;" />
+                <button type="button" class="btn-primary" data-mpresetsave="${escapeHtml(p.id)}" style="min-height:30px;padding:0 10px;font-size:12.5px;">💾 Save</button>
+                <button type="button" class="btn-secondary" data-mpresetdel="${escapeHtml(p.id)}" style="min-height:30px;width:30px;padding:0;color:var(--red);border-color:#f1c2be;font-size:13px;" title="Delete saved button">✕</button>
+              </div>`).join("")}
+          </div>
+        </div>`
+      : presetsToShow.length > 0
+      ? `<div>
+          ${presetHeader}
           <div class="extras-preset-list">
             ${presetsToShow.map((p) => {
               const pNum = Number(p.price) || 0;
@@ -1159,6 +1212,57 @@
           name: sanitizeExtraName(preset.name),
           price: Number(preset.price) || 0
         });
+        renderModifierBody();
+      });
+    });
+
+    const togglePresetEditBtn = document.getElementById("togglePresetEditBtn");
+    if (togglePresetEditBtn) {
+      togglePresetEditBtn.addEventListener("click", () => {
+        snapshotDraftInputsFromDom();
+        presetEditMode = !presetEditMode;
+        renderModifierBody();
+      });
+    }
+
+    body.querySelectorAll("button[data-mpresetkind]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.mpresetkind === "Sub" ? "Add" : "Sub";
+        btn.dataset.mpresetkind = next;
+        btn.className = `extra-kind-badge ${next === "Sub" ? "sub" : "add"}`;
+        btn.textContent = next === "Sub" ? "🔄 Sub" : "➕ Add";
+      });
+    });
+
+    const saveModalPresetRow = (presetId) => {
+      const row = body.querySelector(`[data-mpresetrow="${CSS.escape(presetId)}"]`);
+      if (!row) return;
+      snapshotDraftInputsFromDom();
+      const ok = updateAddonPreset(presetId, {
+        kind: row.querySelector("[data-mpresetkind]").dataset.mpresetkind,
+        name: row.querySelector("[data-mpresetname]").value,
+        price: row.querySelector("[data-mpresetprice]").value
+      });
+      if (ok) renderModifierBody();
+    };
+
+    body.querySelectorAll("button[data-mpresetsave]").forEach((btn) => {
+      btn.addEventListener("click", () => saveModalPresetRow(btn.dataset.mpresetsave));
+    });
+    body.querySelectorAll("[data-mpresetrow] input").forEach((inp) => {
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          saveModalPresetRow(inp.closest("[data-mpresetrow]").dataset.mpresetrow);
+        }
+      });
+    });
+    body.querySelectorAll("button[data-mpresetdel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = getAddonPresets().find((p) => p.id === btn.dataset.mpresetdel);
+        if (preset && !confirm(`Delete saved quick button "${preset.name}"?`)) return;
+        snapshotDraftInputsFromDom();
+        saveAddonPresets(getAddonPresets().filter((p) => p.id !== btn.dataset.mpresetdel));
         renderModifierBody();
       });
     });
@@ -2729,6 +2833,7 @@
   });
 
   // Saved Additionals & Substitutions Quick-Button Preset Manager (Menu & QR Tab)
+  var editingPresetId = null;
   function renderSavedPresetsManager() {
     const container = document.getElementById("savedPresetsContainer");
     if (!container) return;
@@ -2741,28 +2846,104 @@
     }
 
     const scopeLabel = { drink: "☕ Drinks", food: "🍳 Food", all: "🍽️ All" };
-    container.innerHTML = list.map((p) => `
+    const smallBtn = "min-height:28px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;";
+    container.innerHTML = list.map((p) => {
+      const pid = escapeHtml(p.id);
+      if (p.id === editingPresetId) {
+        return `
+      <div data-editrow="${pid}" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#fff;border:2px solid var(--accent, #c8873a);border-radius:10px;padding:8px 10px;width:100%;">
+        <select class="customer-input" data-editfield="kind" style="width:130px;padding:5px 7px;font-size:13px;">
+          <option value="Add" ${p.kind !== "Sub" ? "selected" : ""}>➕ Additional</option>
+          <option value="Sub" ${p.kind === "Sub" ? "selected" : ""}>🔄 Substitution</option>
+        </select>
+        <input type="text" class="customer-input" data-editfield="name" value="${escapeHtml(p.name)}" placeholder="Name" style="flex:1;min-width:160px;padding:5px 9px;font-size:13.5px;" />
+        <span style="font-size:12.5px;font-weight:700;color:var(--text-muted);">₱</span>
+        <input type="number" class="customer-input" data-editfield="price" value="${Number(p.price) || 0}" step="1" style="width:80px;padding:5px 7px;font-size:13px;text-align:right;" />
+        <select class="customer-input" data-editfield="scope" style="width:125px;padding:5px 7px;font-size:13px;">
+          <option value="drink" ${p.scope === "drink" ? "selected" : ""}>☕ Drinks</option>
+          <option value="all" ${p.scope !== "drink" && p.scope !== "food" ? "selected" : ""}>🍽️ All Items</option>
+          <option value="food" ${p.scope === "food" ? "selected" : ""}>🍳 Food Only</option>
+        </select>
+        <button type="button" class="btn-primary" data-saveedit="${pid}" style="${smallBtn}min-height:32px;padding:0 12px;">💾 Save</button>
+        <button type="button" class="btn-secondary" data-canceledit="${pid}" style="${smallBtn}min-height:32px;padding:0 12px;">Cancel</button>
+      </div>`;
+      }
+      return `
       <div style="display:inline-flex;align-items:center;gap:6px;background:var(--cream);border:1.5px solid var(--border);border-radius:10px;padding:6px 10px;">
         <span class="extra-kind-badge ${p.kind === "Sub" ? "sub" : "add"}" style="cursor:default;">${p.kind === "Sub" ? "🔄 Sub" : "➕ Add"}</span>
         <strong style="font-size:13.5px;">${escapeHtml(p.name)}</strong>
         <span style="font-size:11.5px;color:var(--text-muted);">(${scopeLabel[p.scope] || "🍽️ All"})</span>
-        <span style="font-size:12.5px;font-weight:700;color:var(--text-muted);margin-left:4px;">₱</span>
-        <input type="number" class="customer-input" data-presetprice="${escapeHtml(p.id)}" value="${Number(p.price) || 0}" step="1" style="width:72px;padding:4px 7px;font-size:13px;text-align:right;" title="Edit saved price" />
-        <button type="button" class="btn-secondary" data-delpreset="${escapeHtml(p.id)}" style="min-height:28px;width:28px;padding:0;display:inline-flex;align-items:center;justify-content:center;color:var(--red);border-color:#f1c2be;font-size:12px;" title="Delete quick button">✕</button>
-      </div>
-    `).join("");
+        <span style="font-size:13px;font-weight:700;margin-left:4px;">₱${Number(p.price) || 0}</span>
+        <button type="button" class="btn-secondary" data-editpreset="${pid}" style="${smallBtn}" title="Edit name, price, type or scope">✏️ Edit</button>
+        <button type="button" class="btn-secondary" data-delpreset="${pid}" style="${smallBtn}width:28px;padding:0;color:var(--red);border-color:#f1c2be;" title="Delete quick button">✕</button>
+      </div>`;
+    }).join("");
 
-    container.querySelectorAll("input[data-presetprice]").forEach((inp) => {
-      inp.addEventListener("change", () => {
-        const next = getAddonPresets().map((p) =>
-          p.id === inp.dataset.presetprice ? Object.assign({}, p, { price: Number(inp.value) || 0 }) : p
-        );
-        saveAddonPresets(next);
+    container.querySelectorAll("button[data-editpreset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingPresetId = btn.dataset.editpreset;
+        renderSavedPresetsManager();
+        const nameInp = container.querySelector('[data-editrow] input[data-editfield="name"]');
+        if (nameInp) { nameInp.focus(); nameInp.select(); }
+      });
+    });
+
+    container.querySelectorAll("button[data-canceledit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingPresetId = null;
+        renderSavedPresetsManager();
+      });
+    });
+
+    const commitEdit = (presetId) => {
+      const row = container.querySelector(`[data-editrow="${CSS.escape(presetId)}"]`);
+      if (!row) return;
+      const field = (f) => row.querySelector(`[data-editfield="${f}"]`);
+      const cleanName = sanitizeExtraName(field("name").value);
+      if (!cleanName) {
+        alert("Please enter a name for the additional or substitution.");
+        field("name").focus();
+        return;
+      }
+      const kind = field("kind").value === "Sub" ? "Sub" : "Add";
+      const dup = getAddonPresets().some(
+        (p) => p.id !== presetId && p.kind === kind && String(p.name || "").toLowerCase() === cleanName.toLowerCase()
+      );
+      if (dup) {
+        alert(`A saved ${kind === "Sub" ? "substitution" : "additional"} named "${cleanName}" already exists.`);
+        field("name").focus();
+        return;
+      }
+      const next = getAddonPresets().map((p) =>
+        p.id === presetId
+          ? Object.assign({}, p, {
+              kind,
+              name: cleanName,
+              price: Number(field("price").value) || 0,
+              scope: field("scope").value || "all"
+            })
+          : p
+      );
+      editingPresetId = null;
+      saveAddonPresets(next);
+    };
+
+    container.querySelectorAll("button[data-saveedit]").forEach((btn) => {
+      btn.addEventListener("click", () => commitEdit(btn.dataset.saveedit));
+    });
+
+    container.querySelectorAll("[data-editrow] input").forEach((inp) => {
+      inp.addEventListener("keydown", (e) => {
+        const row = inp.closest("[data-editrow]");
+        if (e.key === "Enter") { e.preventDefault(); commitEdit(row.dataset.editrow); }
+        else if (e.key === "Escape") { editingPresetId = null; renderSavedPresetsManager(); }
       });
     });
 
     container.querySelectorAll("button[data-delpreset]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        const preset = getAddonPresets().find((p) => p.id === btn.dataset.delpreset);
+        if (preset && !confirm(`Delete saved quick button "${preset.name}"?`)) return;
         const next = getAddonPresets().filter((p) => p.id !== btn.dataset.delpreset);
         saveAddonPresets(next);
       });
@@ -2870,20 +3051,141 @@
   document.getElementById("menuMgrSearch").addEventListener("input", renderMenuManager);
 
   // Edit / Add Item Modal
+  const NEW_CATEGORY_VALUE = "__new_category__";
+  let lastRealCategory = "classic-coffee";
+
   function populateEditCategories() {
     const sel = document.getElementById("editItemCat");
+    const prev = sel.value;
     sel.innerHTML = window.TAMBAYAN_CATEGORIES
       .filter((c) => c.id !== "all")
-      .map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`)
-      .join("");
+      .map((c) => `<option value="${escapeHtml(c.id)}">${c.icon ? c.icon + " " : ""}${escapeHtml(c.name)}${c.custom ? " (custom)" : ""}</option>`)
+      .join("") + `<option value="${NEW_CATEGORY_VALUE}">➕ Create new category…</option>`;
+    if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+    updateCategoryControls();
   }
+
+  function getCustomCategories() {
+    return Array.isArray(storeConfig.customCategories) ? storeConfig.customCategories : [];
+  }
+
+  function refreshCategoriesEverywhere() {
+    if (window.applyTambayanCustomCategories) window.applyTambayanCustomCategories(getCustomCategories());
+    renderCategories();
+    renderMenuGrid();
+    populateEditCategories();
+    if (document.getElementById("tab-menu-qr").classList.contains("active")) renderMenuManager();
+  }
+
+  function saveCustomCategories(nextList) {
+    storeConfig.customCategories = nextList;
+    saveLocalStoreConfig();
+    if (Cloud.isConfigured && staffUser && Cloud.updateStoreConfig) {
+      Cloud.updateStoreConfig({ customCategories: nextList }).catch(() => {});
+    }
+    refreshCategoriesEverywhere();
+  }
+
+  function slugifyCategory(name) {
+    const base = String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30) || "category";
+    let id = "cat-" + base;
+    let n = 2;
+    while (window.TAMBAYAN_CATEGORIES.some((c) => c.id === id)) id = "cat-" + base + "-" + n++;
+    return id;
+  }
+
+  function updateCategoryControls() {
+    const sel = document.getElementById("editItemCat");
+    const isNew = sel.value === NEW_CATEGORY_VALUE;
+    document.getElementById("newCategoryRow").style.display = isNew ? "block" : "none";
+    const cat = window.TAMBAYAN_CATEGORIES.find((c) => c.id === sel.value);
+    document.getElementById("deleteCategoryBtn").style.display = cat && cat.custom ? "inline-flex" : "none";
+    if (!isNew && sel.value) lastRealCategory = sel.value;
+  }
+
+  document.getElementById("editItemCat").addEventListener("change", () => {
+    updateCategoryControls();
+    if (document.getElementById("editItemCat").value === NEW_CATEGORY_VALUE) {
+      document.getElementById("newCategoryName").focus();
+    }
+  });
+
+  function resetNewCategoryForm() {
+    document.getElementById("newCategoryName").value = "";
+    document.getElementById("newCategoryIcon").value = "";
+    document.getElementById("newCategoryType").value = "drink";
+  }
+
+  document.getElementById("cancelNewCategoryBtn").addEventListener("click", () => {
+    resetNewCategoryForm();
+    document.getElementById("editItemCat").value = lastRealCategory;
+    updateCategoryControls();
+  });
+
+  function createCategoryFromForm() {
+    const nameEl = document.getElementById("newCategoryName");
+    const name = nameEl.value.replace(/\s+/g, " ").trim().slice(0, 40);
+    if (!name) {
+      alert("Please enter a name for the new category.");
+      nameEl.focus();
+      return;
+    }
+    const existing = window.TAMBAYAN_CATEGORIES.find((c) => c.id !== "all" && c.name.toLowerCase() === name.toLowerCase());
+    if (existing) {
+      alert(`A category named "${existing.name}" already exists — it has been selected for you.`);
+      document.getElementById("editItemCat").value = existing.id;
+      resetNewCategoryForm();
+      updateCategoryControls();
+      return;
+    }
+    const entry = {
+      id: slugifyCategory(name),
+      name,
+      icon: document.getElementById("newCategoryIcon").value.trim() || "🍽️",
+      isFood: document.getElementById("newCategoryType").value === "food"
+    };
+    saveCustomCategories(getCustomCategories().concat([entry]));
+    document.getElementById("editItemCat").value = entry.id;
+    resetNewCategoryForm();
+    updateCategoryControls();
+  }
+
+  document.getElementById("createCategoryBtn").addEventListener("click", createCategoryFromForm);
+  ["newCategoryName", "newCategoryIcon"].forEach((id) => {
+    document.getElementById(id).addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        createCategoryFromForm();
+      }
+    });
+  });
+
+  document.getElementById("deleteCategoryBtn").addEventListener("click", () => {
+    const sel = document.getElementById("editItemCat");
+    const cat = window.TAMBAYAN_CATEGORIES.find((c) => c.id === sel.value);
+    if (!cat || !cat.custom) return;
+    const editingId = document.getElementById("editItemId").value;
+    const usedBy = menuItems.filter((m) => m.category === cat.id && m.id !== editingId);
+    if (usedBy.length > 0) {
+      alert(`Can't delete "${cat.name}" — ${usedBy.length} other menu item(s) still use it (e.g. ${usedBy[0].name}). Move them to another category first.`);
+      return;
+    }
+    if (!confirm(`Delete the custom category "${cat.name}"?`)) return;
+    sel.value = "classic-coffee";
+    saveCustomCategories(getCustomCategories().filter((c) => c.id !== cat.id));
+    updateCategoryControls();
+  });
+
   populateEditCategories();
 
   function openEditItemModal(item) {
     document.getElementById("editItemModalTitle").textContent = item ? "Edit Menu Item" : "Add New Menu Item";
     document.getElementById("editItemId").value = item ? item.id : "";
     document.getElementById("editItemName").value = item ? item.name : "";
+    populateEditCategories();
+    resetNewCategoryForm();
     document.getElementById("editItemCat").value = item ? item.category : "classic-coffee";
+    updateCategoryControls();
     document.getElementById("editItemPrice").value = item ? item.price : "";
     document.getElementById("editItemDesc").value = item ? item.desc || "" : "";
 
@@ -2907,6 +3209,10 @@
     const name = document.getElementById("editItemName").value.trim();
     const category = document.getElementById("editItemCat").value;
     const price = Number(document.getElementById("editItemPrice").value);
+    if (category === NEW_CATEGORY_VALUE || !category) {
+      alert("Please finish creating the new category (tap \"Create Category\") or pick an existing one.");
+      return;
+    }
     const desc = document.getElementById("editItemDesc").value.trim();
     const preset = document.getElementById("editItemModPreset").value;
 
@@ -2971,6 +3277,28 @@
   });
 
   // Initialize
+  (function initVersionBadges() {
+    const ver = window.TAMBAYAN_APP_VERSION || "v1.25";
+    document.querySelectorAll("[data-app-version]").forEach((el) => {
+      el.textContent = `✨ ${ver}`;
+      el.addEventListener("click", () => {
+        el.textContent = "🔄 Checking...";
+        const finish = () => {
+          setTimeout(() => {
+            el.textContent = `✓ ${ver}`;
+            setTimeout(() => {
+              el.textContent = `✨ ${ver}`;
+            }, 1800);
+          }, 700);
+        };
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.getRegistration().then((reg) => (reg ? reg.update() : null)).then(finish).catch(finish);
+        } else {
+          finish();
+        }
+      });
+    });
+  })();
   syncViewportAndScreenLift();
   renderCategories();
   renderMenuGrid();

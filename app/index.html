@@ -19,7 +19,10 @@
   <div class="lock-overlay" id="staffLockOverlay" style="display:none;">
     <div class="lock-card">
       <div class="brand-logo" style="width:52px;height:52px;font-size:26px;margin:0 auto 10px;">☕</div>
-      <h2 style="margin:0 0 4px;color:var(--espresso);">Tambayan Cafe POS</h2>
+      <div style="display:flex;align-items:center;justify-content:center;gap:7px;flex-wrap:wrap;margin:0 0 4px;">
+        <h2 style="margin:0;color:var(--espresso);">Tambayan Cafe POS</h2>
+        <span class="version-pill on-light" data-app-version title="Tap to check for app updates">✨ v1.25</span>
+      </div>
       <div style="font-size:13px;color:var(--text-muted);margin-bottom:16px;">
         Staff Access Only — Enter your Staff PIN to unlock this tablet.
       </div>
@@ -41,7 +44,10 @@
       <div class="brand">
         <div class="brand-logo">☕</div>
         <div>
-          <div class="brand-title">TAMBAYAN CAFE</div>
+          <div class="brand-title-row">
+            <span class="brand-title">TAMBAYAN CAFE</span>
+            <button type="button" class="version-pill" data-app-version title="App version — tap to check for updates">✨ v1.25</button>
+          </div>
           <div class="brand-sub" id="clockDisplay">Tablet POS</div>
         </div>
       </div>
@@ -513,6 +519,22 @@
         <div>
           <label class="mod-group-title" style="display:block;">Category</label>
           <select id="editItemCat" class="customer-input" style="width:100%;"></select>
+          <div id="newCategoryRow" style="display:none;margin-top:8px;padding:10px;border:1.5px dashed var(--caramel, #c8873a);border-radius:10px;background:var(--cream);">
+            <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">➕ Create a New Category</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <input type="text" id="newCategoryIcon" class="customer-input" maxlength="4" placeholder="🍰" title="Emoji icon (optional)" style="width:56px;padding:8px;text-align:center;font-size:16px;" />
+              <input type="text" id="newCategoryName" class="customer-input" maxlength="40" placeholder="e.g. Pastries &amp; Desserts" style="flex:1;min-width:150px;padding:8px 10px;" />
+              <select id="newCategoryType" class="customer-input" title="Food categories get the takeout box fee and food add-on presets" style="width:120px;padding:8px;">
+                <option value="drink">☕ Drinks</option>
+                <option value="food">🍳 Food</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px;">
+              <button type="button" class="btn-secondary" id="cancelNewCategoryBtn" style="min-height:34px;padding:5px 12px;font-size:13px;">Cancel</button>
+              <button type="button" class="btn-primary" id="createCategoryBtn" style="min-height:34px;padding:5px 14px;font-size:13px;">Create Category</button>
+            </div>
+          </div>
+          <button type="button" class="btn-secondary" id="deleteCategoryBtn" style="display:none;margin-top:6px;min-height:30px;padding:4px 10px;font-size:12px;color:var(--red);border-color:#f1c2be;">🗑 Delete this custom category</button>
         </div>
         <div>
           <label class="mod-group-title" style="display:block;">Price (₱)</label>
@@ -523,7 +545,7 @@
           <select id="editItemModPreset" class="customer-input" style="width:100%;">
             <option value="">None (1-tap add)</option>
             <option value="temp">Hot / Iced Choice</option>
-            <option value="friesFlavor">Fries Flavor (Cheese / BBQ / Sour Cream)</option>
+            <option value="friesFlavor">Fries Flavor (Original / Cheese / BBQ / Sour Cream)</option>
             <option value="wingCombo">Wings Combo (1 Flavor + Drink + Add-ons)</option>
             <option value="wingPlatter">Wings Platter (1-3 Flavors + Add-ons)</option>
           </select>

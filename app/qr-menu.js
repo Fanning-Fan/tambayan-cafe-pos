@@ -70,7 +70,10 @@
       const saved = localStorage.getItem("tambayan_menu_v1");
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          if (window.upgradeTambayanMenuDefaults) window.upgradeTambayanMenuDefaults(parsed);
+          return parsed;
+        }
       }
     } catch (e) {}
     return window.TAMBAYAN_DEFAULT_MENU || [];
@@ -128,11 +131,18 @@
       } else {
         storeConfig.qrOrderingOpen = true;
       }
+      if (window.applyTambayanCustomCategories) {
+        window.applyTambayanCustomCategories(storeConfig.customCategories);
+        if (!window.TAMBAYAN_CATEGORIES.some((c) => c.id === activeCat)) activeCat = "all";
+        renderCategoryBar();
+        renderMenu();
+      }
       updateOrderingModeUI();
     });
 
     Cloud.listenMenu((remoteItems) => {
       if (Array.isArray(remoteItems) && remoteItems.length > 0) {
+        if (window.upgradeTambayanMenuDefaults) window.upgradeTambayanMenuDefaults(remoteItems);
         items = remoteItems;
         renderMenu();
       }
@@ -732,6 +742,28 @@
   });
 
   // Init
+  (function initVersionBadges() {
+    const ver = window.TAMBAYAN_APP_VERSION || "v1.25";
+    document.querySelectorAll("[data-app-version]").forEach((el) => {
+      el.textContent = `✨ ${ver}`;
+      el.addEventListener("click", () => {
+        el.textContent = "🔄 Checking...";
+        const finish = () => {
+          setTimeout(() => {
+            el.textContent = `✓ ${ver}`;
+            setTimeout(() => {
+              el.textContent = `✨ ${ver}`;
+            }, 1800);
+          }, 700);
+        };
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.getRegistration().then((reg) => (reg ? reg.update() : null)).then(finish).catch(finish);
+        } else {
+          finish();
+        }
+      });
+    });
+  })();
   renderCategoryBar();
   renderMenu();
   updateOrderingModeUI();

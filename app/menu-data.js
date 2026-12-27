@@ -1,6 +1,9 @@
 // Tambayan Cafe - Digitized Menu Data (Extracted from uploaded menu photos)
 // Works offline across both POS (index.html) and Customer QR Menu (menu.html)
 
+// Bump alongside CACHE_NAME in sw.js whenever deploying a new build
+window.TAMBAYAN_APP_VERSION = "v1.25";
+
 window.TAMBAYAN_MODIFIER_GROUPS = {
   temp: {
     id: "temp",
@@ -72,8 +75,9 @@ window.TAMBAYAN_MODIFIER_GROUPS = {
     label: "Fries Flavor",
     type: "single",
     required: true,
-    defaultOption: "Cheese",
+    defaultOption: "Original with Ketchup Dip",
     options: [
+      { name: "Original with Ketchup Dip", price: 0 },
       { name: "Cheese", price: 0 },
       { name: "BBQ", price: 0 },
       { name: "Sour Cream", price: 0 }
@@ -220,7 +224,7 @@ window.TAMBAYAN_DEFAULT_MENU = [
   { id: "kr-4", category: "bites-snacks", name: "Buldak Cream Carbonara", price: 140, modifiers: [], desc: "Korean Bites", available: true },
   { id: "kr-5", category: "bites-snacks", name: "Buldak Sweet N Spicy", price: 140, modifiers: [], desc: "Korean Bites", available: true },
   { id: "kr-6", category: "bites-snacks", name: "Buldak Cheese", price: 140, modifiers: [], desc: "Korean Bites", available: true },
-  { id: "sn-1", category: "bites-snacks", name: "French Fries", price: 70, modifiers: ["friesFlavor"], desc: "BBQ, Sour Cream, or Cheese", available: true },
+  { id: "sn-1", category: "bites-snacks", name: "French Fries", price: 70, modifiers: ["friesFlavor"], desc: "Original with Ketchup Dip, Cheese, BBQ, or Sour Cream", available: true },
   { id: "sn-2", category: "bites-snacks", name: "Burger", price: 35, modifiers: [], available: true },
   { id: "sn-3", category: "bites-snacks", name: "Burger w/ Egg", price: 45, modifiers: [], available: true },
   { id: "sn-4", category: "bites-snacks", name: "Burger w/ Cheese N Egg", price: 70, modifiers: [], available: true },
@@ -276,6 +280,26 @@ window.TAMBAYAN_DEFAULT_MENU = [
 window.TAMBAYAN_TAKEOUT_BOX_FEE = 10;
 window.TAMBAYAN_FOOD_CATEGORIES = ["wings", "silogs-meals", "bites-snacks"];
 
+// Built-in categories are fixed; staff-created categories are stored in config/store.customCategories
+// as [{ id, name, icon, isFood }] and merged in at runtime (POS + QR menu).
+window.TAMBAYAN_BUILTIN_CATEGORIES = window.TAMBAYAN_CATEGORIES.slice();
+window.TAMBAYAN_BUILTIN_FOOD_CATEGORIES = window.TAMBAYAN_FOOD_CATEGORIES.slice();
+
+window.applyTambayanCustomCategories = function (customList) {
+  const builtinIds = window.TAMBAYAN_BUILTIN_CATEGORIES.map((c) => c.id);
+  const seen = {};
+  const customs = (Array.isArray(customList) ? customList : []).filter((c) => {
+    if (!c || !c.id || !c.name || builtinIds.indexOf(c.id) !== -1 || seen[c.id]) return false;
+    seen[c.id] = true;
+    return true;
+  }).map((c) => ({ id: String(c.id), name: String(c.name), icon: c.icon || "🍽️", isFood: !!c.isFood, custom: true }));
+
+  window.TAMBAYAN_CATEGORIES = window.TAMBAYAN_BUILTIN_CATEGORIES.concat(customs);
+  window.TAMBAYAN_FOOD_CATEGORIES = window.TAMBAYAN_BUILTIN_FOOD_CATEGORIES.concat(
+    customs.filter((c) => c.isFood).map((c) => c.id)
+  );
+};
+
 window.itemNeedsTakeoutBox = function (entry, catalog) {
   if (!entry) return false;
   if (entry.itemId === "wg-5" || entry.id === "wg-5" || /glass of drink/i.test(entry.name || "")) {
@@ -293,4 +317,16 @@ window.computeTakeoutBoxFee = function (cartItems, orderType, catalog) {
   if (orderType !== "Takeout" || !Array.isArray(cartItems) || cartItems.length === 0) return 0;
   const hasFood = cartItems.some((c) => (Number(c.qty) || 0) > 0 && window.itemNeedsTakeoutBox(c, catalog));
   return hasFood ? window.TAMBAYAN_TAKEOUT_BOX_FEE : 0;
+};
+
+window.upgradeTambayanMenuDefaults = function (list) {
+  let changed = false;
+  if (!Array.isArray(list)) return changed;
+  list.forEach((it) => {
+    if (it && it.id === "sn-1" && it.desc === "BBQ, Sour Cream, or Cheese") {
+      it.desc = "Original with Ketchup Dip, Cheese, BBQ, or Sour Cream";
+      changed = true;
+    }
+  });
+  return changed;
 };

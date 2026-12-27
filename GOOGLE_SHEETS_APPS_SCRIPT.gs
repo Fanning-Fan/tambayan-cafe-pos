@@ -1,18 +1,22 @@
 /**
- * Tambayan Cafe POS — Live Google Sheets Dashboard & Auto-Sync Web App
+ * Tambayan Cafe POS — Live Google Sheets Dashboard, Visual Analytics & Auto-Sync Web App
  *
- * Automatically creates & updates 4 color-coded, easy-on-the-eyes tabs whenever the POS has Wi-Fi:
- *   1. Sales Overview  — At-a-glance period dashboard with clickable From/To calendar date pickers,
- *                        color-coded KPI cards, and Today / Last 7 Days / Monthly / All-Time comparisons.
- *   2. Daily Summary   — Day-by-day sales, order channels (Counter vs QR), payment split, takeout boxes & discounts.
- *   3. Transactions    — Full order-by-order ledger (edits & voids update existing rows in place by Order ID).
- *   4. Best Sellers    — Ranked item performance with unit share (%) and gross item revenue (₱).
+ * Automatically creates & updates 5 color-coded, easy-on-the-eyes tabs whenever the POS has Wi-Fi:
+ *   1. Sales Overview   — At-a-glance period dashboard with clickable From/To calendar date pickers,
+ *                         color-coded KPI cards, period comparisons, and live period-filtered charts.
+ *   2. Visual Analytics — Clean 6-chart Bento analytics dashboard + 4 smart insight cards (Peak Hour,
+ *                         Record Day, #1 Menu Category, Dine-In vs. Takeout split).
+ *   3. Daily Summary    — Day-by-day sales, order channels (Counter vs QR), payment split, takeout boxes & discounts.
+ *   4. Transactions     — Full order-by-order ledger (edits & voids update existing rows in place by Order ID).
+ *   5. Best Sellers     — Ranked item performance with side-by-side Revenue vs. Unit Volume top-10 charts.
  */
 
 const TAB_OVERVIEW = "Sales Overview";
+const TAB_VISUALS = "Visual Analytics";
 const TAB_SUMMARY = "Daily Summary";
 const TAB_TX = "Transactions";
 const TAB_TOP = "Best Sellers";
+const TAB_CHART_DATA = "_ChartData";
 
 const PALETTE = {
   espresso: "#2C1A12",
@@ -80,8 +84,9 @@ function setupSheets() {
   ensureDailySummaryTab_(ss);
   ensureTransactionsTab_(ss);
   ensureBestSellersTab_(ss);
+  ensureVisualAnalyticsAndCharts_(ss);
 
-  // Remove default blank Sheet1 once our 4 formatted tabs exist
+  // Remove default blank Sheet1 once our formatted tabs exist
   const defaultSheet = ss.getSheetByName("Sheet1");
   if (defaultSheet && ss.getSheets().length > 1) {
     try {
@@ -93,12 +98,23 @@ function setupSheets() {
   try {
     ss.setActiveSheet(ss.getSheetByName(TAB_OVERVIEW));
     ss.moveActiveSheet(1);
-    ss.setActiveSheet(ss.getSheetByName(TAB_SUMMARY));
-    ss.moveActiveSheet(2);
-    ss.setActiveSheet(ss.getSheetByName(TAB_TX));
-    ss.moveActiveSheet(3);
-    ss.setActiveSheet(ss.getSheetByName(TAB_TOP));
-    ss.moveActiveSheet(4);
+    if (ss.getSheetByName(TAB_VISUALS)) {
+      ss.setActiveSheet(ss.getSheetByName(TAB_VISUALS));
+      ss.moveActiveSheet(2);
+      ss.setActiveSheet(ss.getSheetByName(TAB_SUMMARY));
+      ss.moveActiveSheet(3);
+      ss.setActiveSheet(ss.getSheetByName(TAB_TX));
+      ss.moveActiveSheet(4);
+      ss.setActiveSheet(ss.getSheetByName(TAB_TOP));
+      ss.moveActiveSheet(5);
+    } else {
+      ss.setActiveSheet(ss.getSheetByName(TAB_SUMMARY));
+      ss.moveActiveSheet(2);
+      ss.setActiveSheet(ss.getSheetByName(TAB_TX));
+      ss.moveActiveSheet(3);
+      ss.setActiveSheet(ss.getSheetByName(TAB_TOP));
+      ss.moveActiveSheet(4);
+    }
     ss.setActiveSheet(ss.getSheetByName(TAB_OVERVIEW));
   } catch (e) {}
 }
@@ -112,7 +128,7 @@ function doGet() {
   return jsonOut_({
     ok: true,
     service: "Tambayan Cafe Google Sheets Live Dashboard Ready",
-    tabs: [TAB_OVERVIEW, TAB_SUMMARY, TAB_TX, TAB_TOP]
+    tabs: [TAB_OVERVIEW, TAB_VISUALS, TAB_SUMMARY, TAB_TX, TAB_TOP]
   });
 }
 
@@ -1076,6 +1092,160 @@ function paintOverviewDashboard_(ss, sortedItems, totalUnitsAll, totalItemRevAll
       sh.getRange(rowIdx, 9).setValue(0).setNumberFormat(PCT_FMT);
     }
   }
+}
+
+/* ==========================================================================
+ * LIVE VISUAL ANALYTICS TAB, HIDDEN _ChartData ENGINE & EMBEDDED CHARTS
+ * ========================================================================== */
+
+const ITEM_CATEGORY_LOOKUP_ = [
+  ["Americano", "Classic Coffees"], ["Cortado", "Classic Coffees"], ["Flat White", "Classic Coffees"],
+  ["Latte", "Classic Coffees"], ["Cappuccino", "Classic Coffees"], ["Macchiato", "Classic Coffees"],
+  ["Affogato", "Classic Coffees"], ["Caramel Latte", "Coffee Specials"], ["Salted Caramel Latte", "Coffee Specials"],
+  ["Chocolate Mocha Latte", "Coffee Specials"], ["White Mocha Latte", "Coffee Specials"], ["Spanish Latte", "Coffee Specials"],
+  ["Butterscotch Latte", "Coffee Specials"], ["Macadamia Nut Latte", "Coffee Specials"], ["Vanilla Latte", "Coffee Specials"],
+  ["Strawberry Latte", "Coffee Specials"], ["Kokonut Latte", "Coffee Specials"], ["Cheesecake Latte", "Coffee Specials"],
+  ["Peach Garden Latte", "Coffee Specials"], ["Pecan Praline Latte", "Coffee Specials"], ["Roasted Almond Latte", "Coffee Specials"],
+  ["Caramel Macchiato", "Coffee Specials"], ["Salted Caramel Macchiato", "Coffee Specials"], ["Matcha Latte", "Matcha Series"],
+  ["Ube Matcha Latte", "Matcha Series"], ["Dirty Matcha", "Matcha Series"], ["Strawberry Matcha", "Matcha Series"],
+  ["Blueberry Matcha", "Matcha Series"], ["Caramel Drift", "Milk Cloud Foam"], ["Golden Butterscotch", "Milk Cloud Foam"],
+  ["Salted Caramel Sky", "Milk Cloud Foam"], ["Chocolaty Drift", "Milk Cloud Foam"], ["Cheezy Cheesecake", "Milk Cloud Foam"],
+  ["Pink Strawberry Cloud", "Milk Cloud Foam"], ["Blueberry Midnight Sky", "Milk Cloud Foam"], ["Green Apple Cloud", "Milk Cloud Foam"],
+  ["Blue Lemon Horizon", "Milk Cloud Foam"], ["Hawaiian Macadamia Cloud", "Milk Cloud Foam"], ["Toasted Almond Cloud", "Milk Cloud Foam"],
+  ["Sweet Peach Garden Cloud", "Milk Cloud Foam"], ["Coconut Paraiso Cloud", "Milk Cloud Foam"], ["Pecan Praline Cloud-Nine", "Milk Cloud Foam"],
+  ["Blueberry Milk", "Non-Coffee Milk"], ["Strawberry Milk", "Non-Coffee Milk"], ["Biscoff Milk", "Non-Coffee Milk"],
+  ["Milosaurus", "Non-Coffee Milk"], ["Milky Ube", "Non-Coffee Milk"], ["Pistachio Milk", "Non-Coffee Milk"],
+  ["ChocoPistache Milk", "Non-Coffee Milk"], ["Cookies and Cream Frappe", "Frappe Series"], ["Milo Madness Frappe", "Frappe Series"],
+  ["Double Choco Chip Frappe", "Frappe Series"], ["Classic Nutella Frappe", "Frappe Series"], ["Lotus Biscoff Frappe", "Frappe Series"],
+  ["Classic Strawberry Frappe", "Frappe Series"], ["Classic Blueberry Frappe", "Frappe Series"], ["Ubelicious Frappe", "Frappe Series"],
+  ["Matchamazing Frappe", "Frappe Series"], ["Pistachio Frappe", "Frappe Series"], ["Coffee Classic Frappucino", "Frappe Series"],
+  ["Java Choco Chip Frappucino", "Frappe Series"], ["Caramel Frappucino", "Frappe Series"], ["Salted Caramel Frappucino", "Frappe Series"],
+  ["Mocha Frappucino", "Frappe Series"], ["Strawberry Fizz", "Shakes & Coolers"], ["Blueberry Burst", "Shakes & Coolers"],
+  ["Green Apple Rush", "Shakes & Coolers"], ["Blue Sparky Lemonade", "Shakes & Coolers"], ["Mango Milkshake", "Shakes & Coolers"],
+  ["Banana Milkshake", "Shakes & Coolers"], ["Avocado Milkshake", "Shakes & Coolers"], ["Watermelon Milkshake", "Shakes & Coolers"],
+  ["Vanilla Milkshake", "Shakes & Coolers"], ["Strawberry Milkshake", "Shakes & Coolers"], ["Blueberry Milkshake", "Shakes & Coolers"],
+  ["Halo-Halo", "Shakes & Coolers"], ["Wings Combo Meal", "Tambayan Wings"], ["8 Pieces Wings Platter", "Tambayan Wings"],
+  ["15 Pieces Wings Platter", "Tambayan Wings"], ["Extra Cup of Rice", "Tambayan Wings"], ["Extra Glass of Drink", "Tambayan Wings"],
+  ["Pork Tapsilog", "Silogs & Meals"], ["Beef Tapsilog", "Silogs & Meals"], ["Hotsilog", "Silogs & Meals"],
+  ["Longsilog", "Silogs & Meals"], ["Cornsilog", "Silogs & Meals"], ["Spamsilog", "Silogs & Meals"],
+  ["Sizzling Sisig", "Silogs & Meals"], ["Sizzling Sisig w/ Egg", "Silogs & Meals"], ["Bicol Express", "Silogs & Meals"],
+  ["Siomai", "Bites & Burgers"], ["Squid Roll", "Bites & Burgers"], ["Squid Ball", "Bites & Burgers"],
+  ["Fish Ball", "Bites & Burgers"], ["Tempura", "Bites & Burgers"], ["Kikiam", "Bites & Burgers"],
+  ["Cheese Tteokbokki", "Bites & Burgers"], ["Cheese Ramen", "Bites & Burgers"], ["Buldak Carbonara", "Bites & Burgers"],
+  ["Buldak Cream Carbonara", "Bites & Burgers"], ["Buldak Sweet N Spicy", "Bites & Burgers"], ["Buldak Cheese", "Bites & Burgers"],
+  ["French Fries", "Bites & Burgers"], ["Burger", "Bites & Burgers"], ["Burger w/ Egg", "Bites & Burgers"],
+  ["Burger w/ Cheese N Egg", "Bites & Burgers"], ["Burger Overload", "Bites & Burgers"], ["Coke", "Bottled & Cans"],
+  ["Coke Zero", "Bottled & Cans"], ["350 ml Water", "Bottled & Cans"], ["Calli", "Bottled & Cans"], ["Red Horse Canned", "Bottled & Cans"]
+];
+
+function ensureVisualAnalyticsAndCharts_(ss) {
+  let dataSh = ss.getSheetByName(TAB_CHART_DATA);
+  if (!dataSh) {
+    dataSh = ss.insertSheet(TAB_CHART_DATA);
+    populateChartDataFormulas_(dataSh);
+    dataSh.hideSheet();
+  }
+
+  let visSh = ss.getSheetByName(TAB_VISUALS);
+  if (!visSh) {
+    visSh = ss.insertSheet(TAB_VISUALS);
+    visSh.setTabColor("#D97706");
+    visSh.setHiddenGridlines(true);
+    paintVisualAnalyticsCanvas_(ss, visSh, dataSh);
+  }
+}
+
+function populateChartDataFormulas_(sh) {
+  sh.getRange("A1:G1").setValues([["Date", "Net Sales (₱)", "Verified Orders", "Cash (₱)", "GCash (₱)", "Maya (₱)", "Bank / Card (₱)"]]);
+  sh.getRange("A2").setFormula("=IFERROR(LET(d, SORT(ARRAY_CONSTRAIN(FILTER({'Daily Summary'!A4:A, 'Daily Summary'!O4:O, 'Daily Summary'!C4:C, 'Daily Summary'!G4:J}, 'Daily Summary'!A4:A<>\"\"), 30, 7), 1, TRUE), {ARRAYFORMULA(TEXT(INDEX(d,,1), \"mmm d (ddd)\")), INDEX(d,,2), INDEX(d,,3), INDEX(d,,4), INDEX(d,,5), INDEX(d,,6), INDEX(d,,7)}))");
+
+  sh.getRange("I1:K1").setValues([["Date", "Net Sales (₱)", "Verified Orders"]]);
+  sh.getRange("I2").setFormula("=IFERROR(LET(d, SORT(FILTER({'Daily Summary'!A4:A, 'Daily Summary'!O4:O, 'Daily Summary'!C4:C}, 'Daily Summary'!A4:A>='Sales Overview'!$D$5, 'Daily Summary'!A4:A<='Sales Overview'!$F$5), 1, TRUE), {ARRAYFORMULA(TEXT(INDEX(d,,1), \"mmm d\")), INDEX(d,,2), INDEX(d,,3)}))");
+
+  sh.getRange("M1:N5").setValues([
+    ["Payment Method", "Revenue (₱)"],
+    ["Cash", "=SUMIFS('Daily Summary'!$G$4:$G, 'Daily Summary'!$A$4:$A, \">=\"&'Sales Overview'!$D$5, 'Daily Summary'!$A$4:$A, \"<=\"&'Sales Overview'!$F$5)"],
+    ["GCash", "=SUMIFS('Daily Summary'!$H$4:$H, 'Daily Summary'!$A$4:$A, \">=\"&'Sales Overview'!$D$5, 'Daily Summary'!$A$4:$A, \"<=\"&'Sales Overview'!$F$5)"],
+    ["Maya", "=SUMIFS('Daily Summary'!$I$4:$I, 'Daily Summary'!$A$4:$A, \">=\"&'Sales Overview'!$D$5, 'Daily Summary'!$A$4:$A, \"<=\"&'Sales Overview'!$F$5)"],
+    ["Bank / Card", "=SUMIFS('Daily Summary'!$J$4:$J, 'Daily Summary'!$A$4:$A, \">=\"&'Sales Overview'!$D$5, 'Daily Summary'!$A$4:$A, \"<=\"&'Sales Overview'!$F$5)"]
+  ]);
+
+  sh.getRange("M8:O12").setValues([
+    ["Fulfillment & Channel", "Revenue (₱)", "Orders"],
+    ["Dine-In • Counter", "=SUMIFS('Transactions'!$O$3:$O, 'Transactions'!$G$3:$G, \"<>VOIDED\", 'Transactions'!$F$3:$F, \"Dine-In\", 'Transactions'!$D$3:$D, \"Counter POS\")", "=COUNTIFS('Transactions'!$G$3:$G, \"<>VOIDED\", 'Transactions'!$F$3:$F, \"Dine-In\", 'Transactions'!$D$3:$D, \"Counter POS\")"],
+    ["Takeout • Counter", "=SUMIFS('Transactions'!$O$3:$O, 'Transactions'!$G$3:$G, \"<>VOIDED\", 'Transactions'!$F$3:$F, \"Takeout\", 'Transactions'!$D$3:$D, \"Counter POS\")", "=COUNTIFS('Transactions'!$G$3:$G, \"<>VOIDED\", 'Transactions'!$F$3:$F, \"Takeout\", 'Transactions'!$D$3:$D, \"Counter POS\")"],
+    ["Dine-In • Phone QR", "=SUMIFS('Transactions'!$O$3:$O, 'Transactions'!$G$3:$G, \"<>VOIDED\", 'Transactions'!$F$3:$F, \"Dine-In\", 'Transactions'!$D$3:$D, \"Phone QR\")", "=COUNTIFS('Transactions'!$G$3:$G, \"<>VOIDED\", 'Transactions'!$F$3:$F, \"Dine-In\", 'Transactions'!$D$3:$D, \"Phone QR\")"],
+    ["Takeout • Phone QR", "=SUMIFS('Transactions'!$O$3:$O, 'Transactions'!$G$3:$G, \"<>VOIDED\", 'Transactions'!$F$3:$F, \"Takeout\", 'Transactions'!$D$3:$D, \"Phone QR\")", "=COUNTIFS('Transactions'!$G$3:$G, \"<>VOIDED\", 'Transactions'!$F$3:$F, \"Takeout\", 'Transactions'!$D$3:$D, \"Phone QR\")"]
+  ]);
+
+  const hRows = [["HourNum", "Hour", "Hourly Sales (₱)", "Orders"]];
+  for (let h = 9; h <= 22; h++) {
+    const r = hRows.length + 1;
+    const lbl = h === 12 ? "12 PM" : h < 12 ? h + " AM" : (h - 12) + " PM";
+    hRows.push([
+      h,
+      lbl,
+      "=IFERROR(SUMPRODUCT(('Transactions'!$G$3:$G$5000<>\"VOIDED\")*('Transactions'!$B$3:$B$5000<>\"\")*(HOUR('Transactions'!$B$3:$B$5000)=P" + r + ")*('Transactions'!$O$3:$O$5000)), 0)",
+      "=IFERROR(SUMPRODUCT(('Transactions'!$G$3:$G$5000<>\"VOIDED\")*('Transactions'!$B$3:$B$5000<>\"\")*(HOUR('Transactions'!$B$3:$B$5000)=P" + r + ")), 0)"
+    ]);
+  }
+  sh.getRange(1, 16, hRows.length, 4).setValues(hRows);
+  sh.getRange("Q2:Q15").setNumberFormat("h AM/PM");
+
+  sh.getRange("U1:W1").setValues([["Menu Item", "Gross Sales (₱)", "Units Sold"]]);
+  sh.getRange("U2").setFormula("=IFERROR(LET(t, ARRAY_CONSTRAIN(SORT(FILTER({'Best Sellers'!B3:B, 'Best Sellers'!E3:E, 'Best Sellers'!C3:C}, 'Best Sellers'!B3:B<>\"\"), 2, FALSE), 10, 3), {ARRAYFORMULA(REGEXREPLACE(REGEXREPLACE(REGEXREPLACE(REGEXREPLACE(REGEXREPLACE(INDEX(t,,1), \"^([0-9]+) Pieces Wings Platter$\", \"$1-Pc Wings\"), \"^Sizzling Sisig w/ Egg$\", \"Sisig w/ Egg\"), \"^Burger w/ Cheese N Egg$\", \"Burger Chz+Egg\"), \"^Lotus Biscoff Frappe$\", \"Biscoff Frappe\"), \"^Caramel Macchiato$\", \"Caramel Macch.\")), INDEX(t,,2), INDEX(t,,3)}))");
+
+  sh.getRange("U14:W14").setValues([["Menu Item", "Units Sold", "Gross Sales (₱)"]]);
+  sh.getRange("U15").setFormula("=IFERROR(LET(t, ARRAY_CONSTRAIN(FILTER({'Best Sellers'!B3:B, 'Best Sellers'!C3:C, 'Best Sellers'!E3:E}, 'Best Sellers'!B3:B<>\"\"), 10, 3), {ARRAYFORMULA(REGEXREPLACE(REGEXREPLACE(REGEXREPLACE(REGEXREPLACE(REGEXREPLACE(INDEX(t,,1), \"^([0-9]+) Pieces Wings Platter$\", \"$1-Pc Wings\"), \"^Sizzling Sisig w/ Egg$\", \"Sisig w/ Egg\"), \"^Burger w/ Cheese N Egg$\", \"Burger Chz+Egg\"), \"^Lotus Biscoff Frappe$\", \"Biscoff Frappe\"), \"^Caramel Macchiato$\", \"Caramel Macch.\")), INDEX(t,,2), INDEX(t,,3)}))");
+
+  const lookupAll = [["Base Item Name", "Category"]].concat(ITEM_CATEGORY_LOOKUP_);
+  sh.getRange(1, 25, lookupAll.length, 2).setValues(lookupAll);
+
+  const cats = ["Classic Coffees", "Coffee Specials", "Matcha Series", "Milk Cloud Foam", "Non-Coffee Milk", "Frappe Series", "Shakes & Coolers", "Tambayan Wings", "Silogs & Meals", "Bites & Burgers", "Bottled & Cans", "Spirits", "Other / Custom"];
+  const catRows = cats.map(function (c, i) {
+    const r = 42 + i;
+    return [
+      c,
+      "=IFERROR(SUMPRODUCT(ARRAYFORMULA((IFNA(VLOOKUP('Best Sellers'!$B$3:$B$250, $Y$2:$Z$" + lookupAll.length + ", 2, FALSE), IF('Best Sellers'!$B$3:$B$250=\"\", \"\", \"Other / Custom\"))=U" + r + ")*VALUE(N('Best Sellers'!$E$3:$E$250)))), 0)",
+      "=IFERROR(SUMPRODUCT(ARRAYFORMULA((IFNA(VLOOKUP('Best Sellers'!$B$3:$B$250, $Y$2:$Z$" + lookupAll.length + ", 2, FALSE), IF('Best Sellers'!$B$3:$B$250=\"\", \"\", \"Other / Custom\"))=U" + r + ")*VALUE(N('Best Sellers'!$C$3:$C$250)))), 0)"
+    ];
+  });
+  sh.getRange(42, 21, catRows.length, 3).setValues(catRows);
+  sh.getRange("U27:W27").setValues([["Menu Category", "Gross Sales (₱)", "Units Sold"]]);
+  sh.getRange("U28").setFormula("=IFERROR(SORT(FILTER(U42:W54, V42:V54>0), 2, FALSE))");
+}
+
+function paintVisualAnalyticsCanvas_(ss, visSh, dataSh) {
+  const widths = [24, 140, 140, 140, 140, 20, 140, 140, 140, 140, 24];
+  for (let i = 0; i < widths.length; i++) visSh.setColumnWidth(i + 1, widths[i]);
+  visSh.getRange("A1:K64").setBackground(PALETTE.creamBg).setFontFamily("Arial");
+  visSh.setRowHeight(1, 14);
+  visSh.setRowHeight(2, 42);
+  visSh.setRowHeight(3, 26);
+  visSh.setRowHeight(4, 14);
+  visSh.setRowHeight(5, 24);
+  visSh.setRowHeight(6, 38);
+  visSh.setRowHeight(7, 16);
+  visSh.setRowHeight(8, 32);
+  visSh.setRowHeights(9, 16, 21);
+  visSh.setRowHeight(25, 14);
+  visSh.setRowHeight(26, 32);
+  visSh.setRowHeights(27, 16, 21);
+  visSh.setRowHeight(43, 14);
+  visSh.setRowHeight(44, 32);
+  visSh.setRowHeights(45, 16, 21);
+
+  visSh.getRange("B2:J2").merge().setValue("📊  TAMBAYAN CAFE — VISUAL ANALYTICS & CAFE INSIGHTS")
+    .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(14).setFontWeight("bold").setVerticalAlignment("middle");
+  visSh.getRange("B3:J3").merge()
+    .setFormula("=\"Live Auto-Updating Charts   •   \" & 'Daily Summary'!C2 & \" Verified Orders   •   \" & TEXT('Daily Summary'!O2, \"₱#,##0.00\") & \" Net Revenue   •   Updates automatically on every POS sync\"")
+    .setBackground(PALETTE.roast).setFontColor("#EADBC8").setFontSize(10).setVerticalAlignment("middle");
+  visSh.getRange("B8:J8").merge().setValue("📈  1. DAILY REVENUE MOMENTUM & PEAK CAFE HOURS")
+    .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
+  visSh.getRange("B26:J26").merge().setValue("🍽️  2. MENU CATEGORY MIX & TOP MONEY-MAKING ITEMS")
+    .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
+  visSh.getRange("B44:J44").merge().setValue("💳  3. PAYMENT CHANNEL TRENDS & ORDER FULFILLMENT SPLIT")
+    .setBackground(PALETTE.espresso).setFontColor(PALETTE.creamBg).setFontSize(11).setFontWeight("bold").setVerticalAlignment("middle");
 }
 
 /* ==========================================================================

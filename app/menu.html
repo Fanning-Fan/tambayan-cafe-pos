@@ -41,6 +41,14 @@
       padding: 22px 18px 18px;
       text-align: center;
     }
+    .hero-badges-row {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
     .hero-badge {
       display: inline-block;
       background: rgba(255, 255, 255, 0.14);
@@ -49,7 +57,43 @@
       font-size: 11.5px;
       letter-spacing: 1px;
       font-weight: 700;
-      margin-bottom: 8px;
+    }
+    .hero-version-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      background: rgba(184, 107, 53, 0.3);
+      border: 1px solid rgba(255, 224, 189, 0.36);
+      color: #ffe6c7;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+    .hero-version-pill:active {
+      transform: scale(0.95);
+    }
+    .qr-footer-stamp {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 8px 16px 22px;
+      opacity: 0.85;
+    }
+    .qr-footer-pill {
+      display: inline-block;
+      background: #fff3e3;
+      border: 1px solid #ebd0b0;
+      color: var(--caramel-dark);
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-left: 4px;
+      cursor: pointer;
     }
     .hero-badge.live {
       background: rgba(36, 122, 70, 0.45);
@@ -507,7 +551,10 @@
 </head>
 <body>
   <header class="hero">
-    <div class="hero-badge" id="heroOrderingBadge">☕ Digital Menu</div>
+    <div class="hero-badges-row">
+      <div class="hero-badge" id="heroOrderingBadge">☕ Digital Menu</div>
+      <button type="button" class="hero-version-pill" data-app-version title="App version — tap to check for updates">✨ v1.25</button>
+    </div>
     <h1>TAMBAYAN CAFE</h1>
     <p id="heroSubText">Coffee • Matcha • Milk Cloud • Wings • Silogs • Bites</p>
   </header>
@@ -531,6 +578,9 @@
   </div>
 
   <main class="menu-container" id="qrMenuContainer"></main>
+  <footer class="qr-footer-stamp">
+    ☕ Tambayan Cafe Digital Menu <span class="qr-footer-pill" data-app-version title="Tap to check for updates">✨ v1.25</span>
+  </footer>
 
   <!-- Floating Cart / Order List Bar -->
   <div class="wish-bar" id="wishBar">
