@@ -3,9 +3,11 @@ intake/**/*.jpg
 intake/**/*.jpeg
 intake/**/*.png
 
-# Netlify local link state & temp deploy zips (must not be committed)
+# Netlify & Google Apps Script (clasp) local link state (must not be committed to public repo)
 .netlify
 .netlify/
+.clasp.json
+.clasp/
 deploy-*.zip
 
 # Keep sales pitch decks local/private (out of public GitHub repo)

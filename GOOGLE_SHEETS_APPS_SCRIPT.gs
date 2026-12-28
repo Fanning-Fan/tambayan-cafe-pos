@@ -126,6 +126,14 @@ function doGet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const txSheet = ss.getSheetByName(TAB_TX);
   const existing = readExistingTransactions_(txSheet);
+  if (existing.rows.length > 1) {
+    const beforeOrder = existing.rows.map(function (r) { return String(r[16]); }).join("|");
+    sortTransactionsChronologically_(existing.rows);
+    const afterOrder = existing.rows.map(function (r) { return String(r[16]); }).join("|");
+    if (beforeOrder !== afterOrder) {
+      writeTransactionsStyled_(txSheet, existing.rows);
+    }
+  }
   const bestSellers = rebuildSummaries_(ss, existing.rows);
   return jsonOut_({
     ok: true,
@@ -211,13 +219,8 @@ function doPost(e) {
       }
     });
 
-    // Sort Transactions newest first (Date desc, then Order ID desc)
-    existingValues.sort(function (a, b) {
-      const da = String(a[0]);
-      const db = String(b[0]);
-      if (da !== db) return db.localeCompare(da);
-      return String(b[16]).localeCompare(String(a[16]));
-    });
+    // Sort Transactions strictly chronologically newest first (Date desc -> Time desc -> numeric epoch ms desc -> Order # desc)
+    sortTransactionsChronologically_(existingValues);
 
     writeTransactionsStyled_(txSheet, existingValues);
     const bestSellers = rebuildSummaries_(ss, existingValues);
@@ -468,8 +471,15 @@ function readExistingTransactions_(txSheet) {
   const startRow = headerProbe === "Date" ? 3 : 2;
 
   if (lastRow >= startRow) {
-    rows = txSheet.getRange(startRow, 1, lastRow - startRow + 1, 17).getValues();
-    rows = rows.filter(function (r) {
+    const numRows = lastRow - startRow + 1;
+    const rawValues = txSheet.getRange(startRow, 1, numRows, 17).getValues();
+    const dispTimes = txSheet.getRange(startRow, 2, numRows, 1).getDisplayValues();
+    for (let rIdx = 0; rIdx < rawValues.length; rIdx++) {
+      if (dispTimes[rIdx] && dispTimes[rIdx][0]) {
+        rawValues[rIdx][1] = String(dispTimes[rIdx][0]).trim();
+      }
+    }
+    rows = rawValues.filter(function (r) {
       return String(r[16] || "").trim() !== "";
     });
     for (let i = 0; i < rows.length; i++) {
@@ -1388,6 +1398,50 @@ function paintVisualAnalyticsCanvas_(ss, visSh, dataSh) {
 /* ==========================================================================
  * SMALL DATE & JSON UTILITIES
  * ========================================================================== */
+
+function sortTransactionsChronologically_(rows) {
+  rows.sort(function (a, b) {
+    const da = String(a[0] || "");
+    const db = String(b[0] || "");
+    if (da !== db) return db.localeCompare(da);
+
+    const ta = timeStrToMinutes_(a[1]);
+    const tb = timeStrToMinutes_(b[1]);
+    if (ta !== tb) return tb - ta;
+
+    const msa = extractOrderEpochMs_(a[16]);
+    const msb = extractOrderEpochMs_(b[16]);
+    if (msa !== msb) return msb - msa;
+
+    const na = parseInt(String(a[2] || "").replace(/[^0-9]/g, ""), 10) || 0;
+    const nb = parseInt(String(b[2] || "").replace(/[^0-9]/g, ""), 10) || 0;
+    if (na !== nb) return nb - na;
+
+    return String(b[16] || "").localeCompare(String(a[16] || ""));
+  });
+}
+
+function timeStrToMinutes_(val) {
+  if (!val) return -1;
+  if (val instanceof Date) {
+    const hhmm = Utilities.formatDate(val, "Asia/Manila", "HH:mm").split(":");
+    return (Number(hhmm[0]) || 0) * 60 + (Number(hhmm[1]) || 0);
+  }
+  const m = String(val).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i);
+  if (!m) return -1;
+  let hr = parseInt(m[1], 10) || 0;
+  const mn = parseInt(m[2], 10) || 0;
+  const sc = parseInt(m[3] || "0", 10) || 0;
+  const ampm = (m[4] || "").toUpperCase();
+  if (ampm === "PM" && hr < 12) hr += 12;
+  else if (ampm === "AM" && hr === 12) hr = 0;
+  return hr * 60 + mn + sc / 60;
+}
+
+function extractOrderEpochMs_(orderId) {
+  const m = String(orderId || "").match(/(?:^|_)(\d{12,15})(?:_|$)/);
+  return m ? Number(m[1]) || 0 : 0;
+}
 
 function cleanDateStr_(val) {
   if (!val) return "";
