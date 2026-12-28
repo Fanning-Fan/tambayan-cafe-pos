@@ -2,8 +2,15 @@
 // Uses Firebase Compat SDK (Auth + Cloud Firestore) when configured, with seamless offline fallback.
 
 (function () {
+  const isMockPreview = (function () {
+    try {
+      return new URLSearchParams(window.location.search).get("mock") === "1";
+    } catch (e) {
+      return false;
+    }
+  })();
   const cfg = window.TAMBAYAN_FIREBASE_CONFIG || {};
-  const isConfigured = Boolean(cfg.apiKey && cfg.projectId && window.firebase);
+  const isConfigured = Boolean(!isMockPreview && cfg.apiKey && cfg.projectId && window.firebase);
 
   let app = null;
   let auth = null;

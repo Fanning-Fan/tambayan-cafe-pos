@@ -2,7 +2,7 @@
 // Works offline across both POS (index.html) and Customer QR Menu (menu.html)
 
 // Bump alongside CACHE_NAME in sw.js whenever deploying a new build
-window.TAMBAYAN_APP_VERSION = "v1.27";
+window.TAMBAYAN_APP_VERSION = "v1.28";
 
 window.TAMBAYAN_MODIFIER_GROUPS = {
   temp: {
@@ -116,7 +116,7 @@ window.TAMBAYAN_DEFAULT_MENU = [
   { id: "cs-2", category: "coffee-specials", name: "Salted Caramel Latte", price: 149, modifiers: ["temp"], available: true },
   { id: "cs-3", category: "coffee-specials", name: "Chocolate Mocha Latte", price: 149, modifiers: ["temp"], available: true },
   { id: "cs-4", category: "coffee-specials", name: "White Mocha Latte", price: 149, modifiers: ["temp"], available: true },
-  { id: "cs-5", category: "coffee-specials", name: "Spanish Latte", price: 159, modifiers: ["temp"], badge: "Best Seller", available: true },
+  { id: "cs-5", category: "coffee-specials", name: "Spanish Latte", price: 159, modifiers: ["temp"], available: true },
   { id: "cs-6", category: "coffee-specials", name: "Butterscotch Latte", price: 149, modifiers: ["temp"], available: true },
   { id: "cs-7", category: "coffee-specials", name: "Macadamia Nut Latte", price: 149, modifiers: ["temp"], available: true },
   { id: "cs-8", category: "coffee-specials", name: "Vanilla Latte", price: 159, modifiers: ["temp"], available: true },
@@ -330,3 +330,316 @@ window.upgradeTambayanMenuDefaults = function (list) {
   });
   return changed;
 };
+
+// Safe Mock Preview Mode (?mock=1) — lets staff/owner inspect changes with sample Google Sheets data without touching live Firebase
+window.TAMBAYAN_IS_MOCK = (function () {
+  try {
+    return new URLSearchParams(window.location.search).get("mock") === "1";
+  } catch (e) {
+    return false;
+  }
+})();
+
+// Sample Google Sheets "Best Sellers" rows used ONLY when ?mock=1 is active so every category can be inspected & tested
+window.TAMBAYAN_MOCK_SHEETS_BEST_SELLERS = [
+  { name: "Spanish Latte", qty: 42, rev: 6678 },
+  { name: "Caramel Macchiato", qty: 38, rev: 5662 },
+  { name: "Wings Combo Meal", qty: 34, rev: 5066 },
+  { name: "8 Pieces Wings Platter", qty: 29, rev: 10440 },
+  { name: "Sizzling Sisig w/ Egg", qty: 31, rev: 5549 },
+  { name: "Pork Tapsilog", qty: 27, rev: 3240 },
+  { name: "Matcha Latte", qty: 26, rev: 4940 },
+  { name: "Strawberry Matcha", qty: 23, rev: 4830 },
+  { name: "Latte", qty: 25, rev: 3475 },
+  { name: "Americano", qty: 22, rev: 2838 },
+  { name: "Salted Caramel Sky", qty: 24, rev: 2376 },
+  { name: "Pink Strawberry Cloud", qty: 21, rev: 2079 },
+  { name: "French Fries", qty: 30, rev: 2100 },
+  { name: "Buldak Carbonara", qty: 26, rev: 3640 },
+  { name: "Cookies and Cream Frappe", qty: 20, rev: 3800 },
+  { name: "Lotus Biscoff Frappe", qty: 18, rev: 3420 },
+  { name: "Milosaurus", qty: 19, rev: 2375 },
+  { name: "Biscoff Milk", qty: 16, rev: 2240 },
+  { name: "Mango Milkshake", qty: 22, rev: 1980 },
+  { name: "Blueberry Burst", qty: 19, rev: 950 },
+  { name: "Coke Zero", qty: 18, rev: 900 },
+  { name: "Coke", qty: 15, rev: 750 },
+  { name: "Jose Cuervo (Shot)", qty: 14, rev: 924 },
+  { name: "Jack Daniel's (Shot)", qty: 11, rev: 770 }
+];
+
+window.isLegacyBestSellerBadge = function (badge) {
+  return /^best\s*seller$/i.test(String(badge || "").trim());
+};
+
+// Compute #1 Best Selling item per category using the exact Google Sheets "Best Sellers" ranking (Units Sold desc, then Gross Sales desc)
+window.computeTambayanBestSellers = function (menuItems, opts) {
+  const catalog = Array.isArray(menuItems) ? menuItems : [];
+  const options = opts || {};
+  const sheetsRows = Array.isArray(options.sheetsBestSellers) ? options.sheetsBestSellers : [];
+  const orderList = Array.isArray(options.orders) ? options.orders : [];
+  const precomputed = options.syncedByCategory && typeof options.syncedByCategory === "object"
+    ? options.syncedByCategory
+    : null;
+
+  // Lookup maps from order/Sheets item names -> catalog item IDs
+  const byId = {};
+  const byLowerName = {};
+  const byBaseName = {};
+  catalog.forEach((it) => {
+    if (!it || !it.id) return;
+    byId[it.id] = it;
+    const low = String(it.name || "").trim().toLowerCase();
+    if (low) byLowerName[low] = it;
+    const stripped = low.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    if (stripped) {
+      if (!byBaseName[stripped]) byBaseName[stripped] = [];
+      byBaseName[stripped].push(it);
+    }
+  });
+
+  function resolveCatalogItem(itemId, rawName) {
+    if (itemId && byId[itemId]) return byId[itemId];
+    const low = String(rawName || "").trim().toLowerCase();
+    if (!low) return null;
+    if (byLowerName[low]) return byLowerName[low];
+    const candidates = byBaseName[low];
+    if (candidates && candidates.length > 0) return candidates[0];
+    return null;
+  }
+
+  const statsById = {};
+  function addStat(item, qty, rev) {
+    if (!item || !item.id) return;
+    const q = Number(qty) || 0;
+    const r = Number(rev) || 0;
+    if (q <= 0 && r <= 0) return;
+    if (!statsById[item.id]) statsById[item.id] = { qty: 0, rev: 0 };
+    statsById[item.id].qty += q;
+    statsById[item.id].rev += r;
+  }
+
+  sheetsRows.forEach((row) => {
+    if (!row) return;
+    const matched = resolveCatalogItem(row.itemId, row.name);
+    if (matched) addStat(matched, row.qty, row.rev);
+  });
+
+  orderList.forEach((ord) => {
+    if (!ord || ord.status === "voided" || ord.status === "declined" || ord.status === "pending_verification") return;
+    (ord.items || []).forEach((line) => {
+      if (!line) return;
+      const matched = resolveCatalogItem(line.itemId, line.name);
+      const q = Number(line.qty) || 0;
+      const r = q * (Number(line.unitPrice) || 0);
+      if (matched) addStat(matched, q, r);
+    });
+  });
+
+  const byCategory = {};
+  const bestSellerIds = {};
+  const hasCountedStats = Object.keys(statsById).length > 0;
+
+  if (hasCountedStats) {
+    const grouped = {};
+    catalog.forEach((it) => {
+      if (!it || !it.category || it.category === "all") return;
+      if (!grouped[it.category]) grouped[it.category] = [];
+      grouped[it.category].push(it);
+    });
+
+    Object.keys(grouped).forEach((catId) => {
+      const catItems = grouped[catId];
+      const primaryPool = catItems.filter((it) => !/^extra\s+(cup|glass)\b/i.test(String(it.name || "").trim()));
+      const pool = primaryPool.length > 0 ? primaryPool : catItems;
+      const withSales = pool
+        .filter((it) => statsById[it.id] && statsById[it.id].qty > 0)
+        .sort((a, b) => {
+          const sa = statsById[a.id];
+          const sb = statsById[b.id];
+          if (sb.qty !== sa.qty) return sb.qty - sa.qty;
+          if (sb.rev !== sa.rev) return sb.rev - sa.rev;
+          return (b.available ? 1 : 0) - (a.available ? 1 : 0);
+        });
+
+      if (withSales.length > 0) {
+        const win = withSales[0];
+        const st = statsById[win.id];
+        byCategory[catId] = {
+          itemId: win.id,
+          name: win.name,
+          category: catId,
+          qty: st.qty,
+          rev: Math.round(st.rev * 100) / 100
+        };
+        bestSellerIds[win.id] = catId;
+      }
+    });
+  } else if (precomputed) {
+    Object.keys(precomputed).forEach((catId) => {
+      const entry = precomputed[catId];
+      if (!entry) return;
+      const matched = resolveCatalogItem(entry.itemId, entry.name);
+      if (matched && matched.category === catId) {
+        byCategory[catId] = {
+          itemId: matched.id,
+          name: matched.name,
+          category: catId,
+          qty: Number(entry.qty) || 0,
+          rev: Number(entry.rev) || 0
+        };
+        bestSellerIds[matched.id] = catId;
+      }
+    });
+  }
+
+  return {
+    byCategory,
+    bestSellerIds,
+    isBestSeller(item) {
+      if (!item) return false;
+      if (item.id && bestSellerIds[item.id]) return true;
+      const catWin = item.category && byCategory[item.category];
+      return Boolean(catWin && (catWin.itemId === item.id || String(catWin.name || "").toLowerCase() === String(item.name || "").toLowerCase()));
+    }
+  };
+};
+
+// Smart Cross-Category Menu Search (multi-word, category-aware, modifier-aware & typo-tolerant)
+(function () {
+  function normText(s) {
+    return String(s || "")
+      .toLowerCase()
+      .replace(/['’`]/g, "")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  }
+
+  function compactText(s) {
+    return String(s || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "");
+  }
+
+  function isWithinOneEdit(a, b) {
+    const la = a.length;
+    const lb = b.length;
+    if (Math.abs(la - lb) > 1) return false;
+    let i = 0;
+    let j = 0;
+    let edits = 0;
+    while (i < la && j < lb) {
+      if (a[i] === b[j]) {
+        i++;
+        j++;
+      } else {
+        edits++;
+        if (edits > 1) return false;
+        // Adjacent transposition (e.g. "amerciano" -> "americano")
+        if (i + 1 < la && j + 1 < lb && a[i] === b[j + 1] && a[i + 1] === b[j]) {
+          i += 2;
+          j += 2;
+        } else if (la > lb) {
+          i++;
+        } else if (lb > la) {
+          j++;
+        } else {
+          i++;
+          j++;
+        }
+      }
+    }
+    if (i < la || j < lb) edits++;
+    return edits <= 1;
+  }
+
+  window.searchTambayanMenu = function (items, rawQuery, categories, bestSellerInfo) {
+    const list = Array.isArray(items) ? items : [];
+    const qNorm = normText(rawQuery);
+    const qCompact = compactText(rawQuery);
+    if (!qNorm) {
+      return { active: false, items: list, scoreMap: {} };
+    }
+
+    const tokens = qNorm.split(" ").filter(Boolean);
+    const catMap = {};
+    (Array.isArray(categories) ? categories : window.TAMBAYAN_CATEGORIES || []).forEach((c) => {
+      if (c && c.id) catMap[c.id] = c;
+    });
+    const modGroups = window.TAMBAYAN_MODIFIER_GROUPS || {};
+
+    const scored = [];
+    const scoreMap = {};
+
+    list.forEach((item, idx) => {
+      if (!item) return;
+      const nameNorm = normText(item.name);
+      const nameCompact = compactText(item.name);
+      const nameWords = nameNorm ? nameNorm.split(" ") : [];
+
+      const catObj = catMap[item.category];
+      const catNorm = catObj ? normText(catObj.name) : normText(item.category);
+      const catCompact = catObj ? compactText(catObj.name) : compactText(item.category);
+      const catWords = catNorm ? catNorm.split(" ") : [];
+
+      const descNorm = normText(item.desc);
+      const isBest = Boolean(bestSellerInfo && bestSellerInfo.isBestSeller && bestSellerInfo.isBestSeller(item));
+      const badgeNorm = !window.isLegacyBestSellerBadge(item.badge) ? normText(item.badge) : "";
+      const extraNorm = [badgeNorm, isBest ? "best seller bestseller top popular favorite" : ""].filter(Boolean).join(" ");
+
+      const modTexts = [];
+      (item.modifiers || []).forEach((gId) => {
+        const grp = modGroups[gId];
+        if (!grp || !Array.isArray(grp.options)) return;
+        grp.options.forEach((o) => {
+          if (o && o.name) modTexts.push(normText(o.name));
+        });
+      });
+      const modsNorm = modTexts.join(" ");
+
+      let totalScore = 0;
+      for (let t = 0; t < tokens.length; t++) {
+        const tok = tokens[t];
+        let tokScore = 0;
+
+        if (nameWords[0] === tok) tokScore = 130;
+        else if (nameWords.includes(tok)) tokScore = 115;
+        else if (nameWords[0] && nameWords[0].startsWith(tok)) tokScore = 100;
+        else if (nameWords.some((w) => w.startsWith(tok))) tokScore = 88;
+        else if (nameNorm.includes(tok) || (tok.length >= 3 && nameCompact.includes(tok))) tokScore = 70;
+        else if (catWords.some((w) => w.startsWith(tok)) || (tok.length >= 3 && catCompact.includes(tok))) tokScore = 48;
+        else if (descNorm.includes(tok) || extraNorm.includes(tok)) tokScore = 38;
+        else if (modsNorm.includes(tok)) tokScore = 30;
+        else if (tok.length >= 4) {
+          if (nameWords.some((w) => w.length >= 4 && isWithinOneEdit(tok, w))) tokScore = 54;
+          else if (catWords.some((w) => w.length >= 4 && isWithinOneEdit(tok, w))) tokScore = 32;
+        }
+
+        if (tokScore === 0) {
+          totalScore = 0;
+          break;
+        }
+        totalScore += tokScore;
+      }
+
+      if (totalScore <= 0) return;
+
+      if (nameNorm === qNorm || nameCompact === qCompact) totalScore += 220;
+      else if (nameNorm.startsWith(qNorm) || (qCompact.length >= 3 && nameCompact.startsWith(qCompact))) totalScore += 140;
+      else if (nameNorm.includes(qNorm) || (qCompact.length >= 3 && nameCompact.includes(qCompact))) totalScore += 80;
+
+      if (item.available !== false) totalScore += 12;
+      if (isBest) totalScore += 6;
+
+      scoreMap[item.id] = totalScore;
+      scored.push({ item, score: totalScore, idx });
+    });
+
+    scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+    return {
+      active: true,
+      items: scored.map((s) => s.item),
+      scoreMap
+    };
+  };
+})();

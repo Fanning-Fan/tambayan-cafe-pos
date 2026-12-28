@@ -2,15 +2,19 @@
 // Compatible with iPadOS 16.7 Safari & Samsung/Android Chrome
 
 (function () {
+  const IS_MOCK = Boolean(window.TAMBAYAN_IS_MOCK);
+  const KEY_PREFIX = IS_MOCK ? "tambayan_mock_" : "tambayan_";
   const STORAGE_KEYS = {
-    MENU: "tambayan_menu_v1",
-    ORDERS: "tambayan_orders_v1",
-    COUNTER: "tambayan_order_seq_v1",
-    QR_URL: "tambayan_qr_url_v1",
-    STORE_CFG: "tambayan_store_cfg_v1",
-    SHEETS_CFG: "tambayan_sheets_cfg_v1",
-    SHEETS_SYNC_MAP: "tambayan_sheets_synced_v1",
-    SHEETS_META: "tambayan_sheets_meta_v1",
+    MENU: KEY_PREFIX + "menu_v1",
+    ORDERS: KEY_PREFIX + "orders_v1",
+    COUNTER: KEY_PREFIX + "order_seq_v1",
+    QR_URL: KEY_PREFIX + "qr_url_v1",
+    STORE_CFG: KEY_PREFIX + "store_cfg_v1",
+    SHEETS_CFG: KEY_PREFIX + "sheets_cfg_v1",
+    SHEETS_SYNC_MAP: KEY_PREFIX + "sheets_synced_v1",
+    SHEETS_META: KEY_PREFIX + "sheets_meta_v1",
+    SHEETS_BEST: KEY_PREFIX + "sheets_bestsellers_v1",
+    MOCK_BEST_SYNC: "tambayan_mock_bestsellers_v1",
     SCREEN_LIFT: "tambayan_screen_lift_v1"
   };
 
@@ -19,7 +23,8 @@
   const WAKE_FULL_SYNC_MS = 5 * 60 * 1000;      // Full reconciliation on iPad wake if >= 5 min since last full sync
   const FETCH_TIMEOUT_MS = 25 * 1000;           // Prevent stalled Wi-Fi packets from ever wedging future syncs
 
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  const isLocalDevHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  if (!IS_MOCK && !isLocalDevHost && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
     let refreshing = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (!refreshing) {
@@ -46,6 +51,9 @@
   let storeConfig = loadLocalStoreConfig();
   if (window.applyTambayanCustomCategories) window.applyTambayanCustomCategories(storeConfig.customCategories);
   let sheetsConfig = loadLocalSheetsConfig();
+  let sheetsBestSellers = loadSheetsBestSellers();
+  let bestSellerInfo = { byCategory: {}, bestSellerIds: {}, isBestSeller: () => false };
+  let lastCloudPushedBestSellersJson = "";
   let selectedCategory = "all";
   let searchQuery = "";
   let orderType = "Dine-In";
@@ -273,7 +281,68 @@
   function saveOrders() {
     localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(orders));
     updateActiveBadgeAndBanner();
+    refreshBestSellersAndSync(true);
+    if (document.getElementById("itemsGrid")) renderMenuGrid();
     scheduleSheetsSync(false);
+  }
+
+  function loadSheetsBestSellers() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SHEETS_BEST);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+    if (IS_MOCK && Array.isArray(window.TAMBAYAN_MOCK_SHEETS_BEST_SELLERS)) {
+      return JSON.parse(JSON.stringify(window.TAMBAYAN_MOCK_SHEETS_BEST_SELLERS));
+    }
+    return [];
+  }
+
+  function saveSheetsBestSellers(rows) {
+    if (!Array.isArray(rows)) return;
+    sheetsBestSellers = rows;
+    try {
+      localStorage.setItem(STORAGE_KEYS.SHEETS_BEST, JSON.stringify(rows));
+    } catch (e) {}
+  }
+
+  function refreshBestSellersAndSync(pushToCloud) {
+    if (!window.computeTambayanBestSellers) return;
+    const extraOrders = sheetsBestSellers.length > 0 ? getUnsyncedOrders(false) : orders;
+    bestSellerInfo = window.computeTambayanBestSellers(menuItems, {
+      sheetsBestSellers,
+      orders: extraOrders,
+      syncedByCategory: storeConfig.bestSellers
+    });
+
+    const nextMap = bestSellerInfo.byCategory || {};
+    if (IS_MOCK) {
+      try {
+        localStorage.setItem(STORAGE_KEYS.MOCK_BEST_SYNC, JSON.stringify(nextMap));
+      } catch (e) {}
+    }
+
+    const prevJson = JSON.stringify(storeConfig.bestSellers || {});
+    const nextJson = JSON.stringify(nextMap);
+    if (prevJson !== nextJson && Object.keys(nextMap).length > 0) {
+      storeConfig.bestSellers = nextMap;
+      saveLocalStoreConfig();
+    }
+    if (
+      pushToCloud !== false &&
+      Cloud.isConfigured &&
+      staffUser &&
+      Cloud.updateStoreConfig &&
+      Object.keys(nextMap).length > 0 &&
+      nextJson !== lastCloudPushedBestSellersJson
+    ) {
+      lastCloudPushedBestSellersJson = nextJson;
+      Cloud.updateStoreConfig({ bestSellers: nextMap }).catch(() => {
+        lastCloudPushedBestSellersJson = "";
+      });
+    }
   }
 
   function loadLocalSheetsConfig() {
@@ -328,7 +397,8 @@
       ewalletNumber: "",
       ewalletQrDataUrl: "",
       addonPresets: [],
-      customCategories: []
+      customCategories: [],
+      bestSellers: {}
     };
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.STORE_CFG);
@@ -635,6 +705,7 @@
         saveLocalSheetsConfig();
         updateSheetsSyncUI();
         if (sheetsConfig.webhookUrl && (sheetsConfig.webhookUrl !== prevWebhook || !sessionInitialFullSyncDone)) {
+          pullBestSellersFromGoogleSheet();
           scheduleSheetsSync(true);
         }
       });
@@ -642,8 +713,10 @@
 
     unsubStore = Cloud.listenStoreConfig((cfg) => {
       if (!cfg) return;
+      lastCloudPushedBestSellersJson = JSON.stringify(cfg.bestSellers || {});
       storeConfig = Object.assign({}, storeConfig, cfg);
       saveLocalStoreConfig();
+      refreshBestSellersAndSync(true);
       renderQrTogglePill();
       populateQrSettingsForm();
       renderSavedPresetsManager();
@@ -655,6 +728,7 @@
         const upgraded = Boolean(window.upgradeTambayanMenuDefaults && window.upgradeTambayanMenuDefaults(remoteItems));
         menuItems = remoteItems;
         saveMenu(upgraded);
+        refreshBestSellersAndSync(false);
         renderMenuGrid();
         if (document.getElementById("tab-menu-qr").classList.contains("active")) {
           renderMenuManager();
@@ -764,6 +838,13 @@
     strip.querySelectorAll(".cat-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         selectedCategory = btn.dataset.cat;
+        if (searchQuery) {
+          searchQuery = "";
+          const sInp = document.getElementById("searchInput");
+          const cBtn = document.getElementById("clearSearchBtn");
+          if (sInp) sInp.value = "";
+          if (cBtn) cBtn.style.display = "none";
+        }
         renderCategories();
         renderMenuGrid();
       });
@@ -772,20 +853,40 @@
 
   function renderMenuGrid() {
     const grid = document.getElementById("itemsGrid");
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = menuItems.filter((item) => {
-      if (selectedCategory !== "all" && item.category !== selectedCategory) return false;
-      if (q && !item.name.toLowerCase().includes(q) && !(item.desc || "").toLowerCase().includes(q)) return false;
-      return true;
+    const q = searchQuery.trim();
+    const catLookup = {};
+    window.TAMBAYAN_CATEGORIES.forEach((c) => {
+      if (c && c.id) catLookup[c.id] = c;
     });
 
+    let filtered = [];
+    if (q) {
+      // Smart search always searches across ALL categories so staff are never stuck in the wrong tab
+      const result = window.searchTambayanMenu
+        ? window.searchTambayanMenu(menuItems, q, window.TAMBAYAN_CATEGORIES, bestSellerInfo)
+        : { items: menuItems.filter((it) => it.name.toLowerCase().includes(q.toLowerCase()) || (it.desc || "").toLowerCase().includes(q.toLowerCase())) };
+      filtered = result.items;
+    } else {
+      filtered = menuItems.filter((item) => selectedCategory === "all" || item.category === selectedCategory);
+    }
+
     if (filtered.length === 0) {
-      grid.innerHTML = `<div style="grid-column:1/-1;padding:32px;text-align:center;color:var(--text-muted);">No matching items found.</div>`;
+      grid.innerHTML = `<div style="grid-column:1/-1;padding:32px;text-align:center;color:var(--text-muted);">
+        <div>No items matching "${escapeHtml(q)}" across the menu.</div>
+        ${q ? `<button type="button" class="btn-secondary" id="emptyClearSearchBtn" style="margin-top:10px;min-height:36px;padding:6px 14px;font-size:13px;">Clear Search</button>` : ""}
+      </div>`;
+      const emptyClr = document.getElementById("emptyClearSearchBtn");
+      if (emptyClr) {
+        emptyClr.addEventListener("click", () => {
+          document.getElementById("clearSearchBtn").click();
+        });
+      }
       return;
     }
 
     grid.innerHTML = filtered.map((item) => {
       const hasMods = item.modifiers && item.modifiers.length > 0;
+      const isBest = bestSellerInfo && bestSellerInfo.isBestSeller && bestSellerInfo.isBestSeller(item);
       let tagHtml = "";
       if (!item.available) {
         tagHtml = `<span class="item-tag soldout-tag">Sold Out</span>`;
@@ -796,14 +897,21 @@
       }
       // Plain items: no grid button — add-ons/subs are added from the order list's "+ Add-on / Sub" button.
 
-      const badgeTop = item.badge && item.available && !hasMods
-        ? `<div style="font-size:10.5px;font-weight:800;color:var(--caramel-dark);margin-top:2px;">★ ${escapeHtml(item.badge)}</div>`
-        : "";
+      let badgeTop = "";
+      if (isBest && item.available) {
+        badgeTop = `<div class="pos-bestseller-tag" title="Best Seller in its category">🔥 Best Seller</div>`;
+      } else if (item.badge && !window.isLegacyBestSellerBadge(item.badge) && item.available && !hasMods) {
+        badgeTop = `<div style="font-size:10.5px;font-weight:800;color:var(--caramel-dark);margin-top:2px;">★ ${escapeHtml(item.badge)}</div>`;
+      }
+
+      const catObj = q ? catLookup[item.category] : null;
+      const catHint = catObj ? `<div class="item-cat-hint">${catObj.icon || ""} ${escapeHtml(catObj.name)}</div>` : "";
 
       return `
-        <div class="item-card ${item.available ? "" : "sold-out"}" role="button" tabindex="0" data-id="${escapeHtml(item.id)}">
+        <div class="item-card ${item.available ? "" : "sold-out"} ${isBest && item.available ? "is-bestseller" : ""}" role="button" tabindex="0" data-id="${escapeHtml(item.id)}">
           <div>
             <div class="item-name">${escapeHtml(item.name)}</div>
+            ${catHint}
             ${badgeTop}
           </div>
           <div class="item-meta">
@@ -831,12 +939,18 @@
     });
   }
 
-  // Search
+  // Search (Smart cross-category search: ignores active tab and jumps to All Items whenever typing)
   const searchInput = document.getElementById("searchInput");
   const clearSearchBtn = document.getElementById("clearSearchBtn");
   searchInput.addEventListener("input", () => {
     searchQuery = searchInput.value;
     clearSearchBtn.style.display = searchQuery ? "inline-flex" : "none";
+    if (searchQuery.trim() && selectedCategory !== "all") {
+      selectedCategory = "all";
+      renderCategories();
+      const stripEl = document.getElementById("categoryStrip");
+      if (stripEl) stripEl.scrollLeft = 0;
+    }
     renderMenuGrid();
   });
   clearSearchBtn.addEventListener("click", () => {
@@ -844,6 +958,7 @@
     searchQuery = "";
     clearSearchBtn.style.display = "none";
     renderMenuGrid();
+    searchInput.focus();
   });
 
   // Order Type Toggle & Takeout Box Counter (₱10 per box used)
@@ -2834,6 +2949,20 @@
     }, 650);
   }
 
+  async function pullBestSellersFromGoogleSheet() {
+    if (IS_MOCK || !sheetsConfig.webhookUrl || !navigator.onLine) return;
+    try {
+      const res = await fetch(sheetsConfig.webhookUrl, { method: "GET", mode: "cors", redirect: "follow" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.ok && Array.isArray(data.bestSellers)) {
+        saveSheetsBestSellers(data.bestSellers);
+        refreshBestSellersAndSync(true);
+        renderMenuGrid();
+      }
+    } catch (e) {}
+  }
+
   async function syncOrdersToGoogleSheet(forceAll) {
     updateSheetsSyncUI();
     if (!sheetsConfig.webhookUrl) return { ok: false, error: "No Web App Sync URL configured." };
@@ -2846,6 +2975,7 @@
       if (isFullSweep) {
         sessionInitialFullSyncDone = true;
         saveSheetsSyncMeta({ lastFullSyncAt: Date.now() });
+        pullBestSellersFromGoogleSheet();
       }
       lastSheetsSyncFailed = false;
       updateSheetsSyncUI();
@@ -2889,6 +3019,12 @@
         syncedMap[o.id] = getOrderVersionStamp(o);
       });
       saveSheetsSyncedMap(syncedMap);
+
+      if (Array.isArray(data.bestSellers)) {
+        saveSheetsBestSellers(data.bestSellers);
+      }
+      refreshBestSellersAndSync(true);
+      renderMenuGrid();
 
       const metaPatch = { lastSyncAt: new Date().toISOString() };
       if (isFullSweep) {
@@ -3526,7 +3662,7 @@
 
   // Initialize
   (function initVersionBadges() {
-    const ver = window.TAMBAYAN_APP_VERSION || "v1.27";
+    const ver = window.TAMBAYAN_APP_VERSION || "v1.28";
     document.querySelectorAll("[data-app-version]").forEach((el) => {
       el.textContent = ver;
       el.addEventListener("click", () => {
@@ -3547,7 +3683,30 @@
       });
     });
   })();
+  if (IS_MOCK) {
+    const shell = document.querySelector(".pos-shell");
+    const topbar = document.querySelector(".topbar");
+    if (shell && topbar) {
+      const mockBar = document.createElement("div");
+      mockBar.className = "mock-preview-bar";
+      mockBar.innerHTML = `
+        <span>🧪 <strong>MOCK PREVIEW</strong> — Sample Google Sheets Best Sellers loaded • Safe sandbox (live cafe data untouched)</span>
+        <div class="mock-preview-actions">
+          <a href="menu.html?mock=1" target="_blank" class="mock-preview-btn">📱 Open Mock Customer QR Menu ↗</a>
+          <button type="button" class="mock-preview-btn" id="resetMockDataBtn">↺ Reset Mock Data</button>
+        </div>
+      `;
+      shell.insertBefore(mockBar, topbar);
+      document.getElementById("resetMockDataBtn").addEventListener("click", () => {
+        Object.keys(STORAGE_KEYS).forEach((k) => {
+          if (k !== "SCREEN_LIFT") localStorage.removeItem(STORAGE_KEYS[k]);
+        });
+        window.location.reload();
+      });
+    }
+  }
   syncViewportAndScreenLift();
+  refreshBestSellersAndSync(false);
   renderCategories();
   renderMenuGrid();
   renderCart();
@@ -3558,4 +3717,7 @@
   updateSheetsSyncUI();
   initCloudIntegration();
   scheduleSheetsSync(false);
+  if (sheetsConfig.webhookUrl && navigator.onLine) {
+    pullBestSellersFromGoogleSheet();
+  }
 })();

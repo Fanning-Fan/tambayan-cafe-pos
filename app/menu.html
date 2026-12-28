@@ -130,15 +130,37 @@
     .search-wrap {
       max-width: 680px;
       margin: 0 auto 8px;
+      position: relative;
     }
     .search-wrap input {
       width: 100%;
-      padding: 10px 14px;
+      padding: 10px 38px 10px 14px;
       border-radius: 10px;
       border: 1.5px solid var(--border);
       background: #fff;
       font-size: 15px;
       color: var(--text);
+    }
+    .search-wrap input::-webkit-search-cancel-button {
+      -webkit-appearance: none;
+      appearance: none;
+    }
+    .qr-search-clear {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: none;
+      background: var(--sand);
+      color: var(--text);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      cursor: pointer;
     }
     .cat-bar {
       display: flex;
@@ -165,6 +187,16 @@
       background: var(--espresso);
       color: #fff;
       border-color: var(--espresso);
+    }
+    .cat-chip.bestseller-chip {
+      border-color: #e8be6b;
+      background: #fff8e6;
+      color: #8f4b00;
+    }
+    .cat-chip.bestseller-chip.active {
+      background: linear-gradient(135deg, #b45309 0%, #92400e 100%);
+      border-color: #92400e;
+      color: #fff;
     }
     .menu-container {
       max-width: 680px;
@@ -212,6 +244,119 @@
     .menu-card.sold-out {
       opacity: 0.52;
     }
+    .menu-card.bestseller-card {
+      border-color: #e5be72;
+      background: linear-gradient(180deg, #fffdf7 0%, #ffffff 100%);
+      box-shadow: 0 2px 8px rgba(180, 107, 53, 0.1);
+    }
+    .bestseller-spotlight {
+      margin-bottom: 22px;
+      background: linear-gradient(145deg, #fff9ec 0%, #fff4dc 100%);
+      border: 1.5px solid #edd095;
+      border-radius: 15px;
+      padding: 12px 12px 13px;
+    }
+    .bestseller-spotlight-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding: 0 2px;
+    }
+    .bestseller-spotlight-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--espresso);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .bestseller-spotlight-sub {
+      font-size: 11.5px;
+      color: #8a5a28;
+      margin-top: 1px;
+    }
+    .bestseller-viewall-btn {
+      border: 1px solid #dfb974;
+      background: #fff;
+      color: #8f4b00;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .bestseller-rail {
+      display: flex;
+      gap: 9px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      -webkit-overflow-scrolling: touch;
+      scroll-snap-type: x proximity;
+    }
+    .bestseller-rail::-webkit-scrollbar { display: none; }
+    .bestseller-rail-card {
+      flex: 0 0 186px;
+      scroll-snap-align: start;
+      background: #fff;
+      border: 1.5px solid #ebd19e;
+      border-radius: 12px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      box-shadow: 0 1px 4px rgba(44, 26, 18, 0.05);
+    }
+    .bestseller-rail-cat {
+      font-size: 10.5px;
+      font-weight: 800;
+      color: #9a5208;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .bestseller-rail-name {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text);
+      line-height: 1.25;
+      margin-top: 2px;
+    }
+    .bestseller-rail-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: auto;
+    }
+    .mock-qr-banner {
+      background: linear-gradient(90deg, #7c3f00 0%, #b45309 100%);
+      color: #fffbeb;
+      padding: 7px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .mock-qr-banner a {
+      color: #fff;
+      text-decoration: none;
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 251, 235, 0.45);
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
     .menu-info {
       flex: 1;
     }
@@ -234,6 +379,15 @@
       border-radius: 999px;
       background: #fff2e2;
       color: var(--caramel-dark);
+    }
+    .menu-badge.bestseller {
+      background: linear-gradient(135deg, #fff1c9 0%, #ffe4a0 100%);
+      border: 1px solid #ebb955;
+      color: #8a4500;
+    }
+    .menu-badge.cat-origin {
+      background: var(--sand);
+      color: var(--espresso);
     }
     .menu-badge.soldout {
       background: var(--red-bg);
@@ -553,13 +707,14 @@
   <div class="sticky-controls">
     <div class="search-wrap">
       <input type="search" id="qrSearch" placeholder="Search drinks, wings, silogs, snacks..." autocomplete="off" />
+      <button type="button" class="qr-search-clear" id="qrSearchClear" aria-label="Clear search"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="cat-bar" id="qrCatBar"></div>
   </div>
 
   <main class="menu-container" id="qrMenuContainer"></main>
   <footer class="qr-footer-stamp">
-    Tambayan Cafe &middot; <button type="button" class="qr-footer-ver" data-app-version title="Build version — tap to check for updates">v1.27</button>
+    Tambayan Cafe &middot; <button type="button" class="qr-footer-ver" data-app-version title="Build version — tap to check for updates">v1.28</button>
   </footer>
 
   <!-- Floating Cart / Order List Bar -->

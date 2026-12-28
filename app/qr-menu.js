@@ -1,7 +1,9 @@
 // Tambayan Cafe - Phase 2 Customer QR Menu, Self-Ordering & Live Order Tracker
 
 (function () {
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  const IS_MOCK = Boolean(window.TAMBAYAN_IS_MOCK);
+  const isLocalDevHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  if (!IS_MOCK && !isLocalDevHost && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
     let refreshing = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (!refreshing) {
@@ -20,11 +22,19 @@
     });
   }
 
+  const KEY_PREFIX = IS_MOCK ? "tambayan_mock_" : "tambayan_";
   const STORAGE_KEYS = {
-    CART: "tambayan_cust_cart_v2",
-    ACTIVE_ORDER: "tambayan_cust_active_order_v2",
-    CUST_NAME: "tambayan_cust_name_v2"
+    CART: KEY_PREFIX + "cust_cart_v2",
+    ACTIVE_ORDER: KEY_PREFIX + "cust_active_order_v2",
+    CUST_NAME: KEY_PREFIX + "cust_name_v2",
+    MENU: KEY_PREFIX + "menu_v1",
+    STORE_CFG: KEY_PREFIX + "store_cfg_v1",
+    ORDERS: KEY_PREFIX + "orders_v1",
+    SHEETS_BEST: KEY_PREFIX + "sheets_bestsellers_v1",
+    MOCK_BEST_SYNC: "tambayan_mock_bestsellers_v1"
   };
+
+  const BESTSELLERS_CAT_ID = "__bestsellers__";
 
   const CATEGORY_NOTES = {
     "classic-coffee": "Available Hot or Iced at the same price.",
@@ -36,14 +46,8 @@
   const Cloud = window.TambayanCloud || { isConfigured: false };
 
   let items = loadFallbackMenu();
-  let storeConfig = {
-    qrOrderingOpen: true,
-    requirePin: false,
-    ewalletLabel: "GCash / QR Ph",
-    ewalletAccountName: "Tambayan Cafe",
-    ewalletNumber: "",
-    ewalletQrDataUrl: ""
-  };
+  let storeConfig = loadFallbackStoreConfig();
+  let bestSellerInfo = computeCustomerBestSellers();
 
   let activeCat = "all";
   let query = "";
@@ -67,7 +71,7 @@
 
   function loadFallbackMenu() {
     try {
-      const saved = localStorage.getItem("tambayan_menu_v1");
+      const saved = localStorage.getItem(STORAGE_KEYS.MENU);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -77,6 +81,86 @@
       }
     } catch (e) {}
     return window.TAMBAYAN_DEFAULT_MENU || [];
+  }
+
+  function loadFallbackStoreConfig() {
+    const defaults = {
+      qrOrderingOpen: true,
+      requirePin: false,
+      ewalletLabel: "GCash / QR Ph",
+      ewalletAccountName: "Tambayan Cafe",
+      ewalletNumber: "",
+      ewalletQrDataUrl: "",
+      bestSellers: {}
+    };
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.STORE_CFG);
+      if (raw) return Object.assign({}, defaults, JSON.parse(raw));
+    } catch (e) {}
+    return defaults;
+  }
+
+  function computeCustomerBestSellers() {
+    if (!window.computeTambayanBestSellers) {
+      return { byCategory: {}, bestSellerIds: {}, isBestSeller: () => false };
+    }
+    if (IS_MOCK) {
+      let mockOrders = [];
+      let mockSheets = window.TAMBAYAN_MOCK_SHEETS_BEST_SELLERS || [];
+      let mockSynced = null;
+      try {
+        const rawOrders = localStorage.getItem(STORAGE_KEYS.ORDERS);
+        if (rawOrders) mockOrders = JSON.parse(rawOrders) || [];
+        const rawSheets = localStorage.getItem(STORAGE_KEYS.SHEETS_BEST);
+        if (rawSheets) {
+          const parsedSheets = JSON.parse(rawSheets);
+          if (Array.isArray(parsedSheets) && parsedSheets.length > 0) mockSheets = parsedSheets;
+        }
+        const rawSynced = localStorage.getItem(STORAGE_KEYS.MOCK_BEST_SYNC);
+        if (rawSynced) mockSynced = JSON.parse(rawSynced);
+      } catch (e) {}
+      return window.computeTambayanBestSellers(items, {
+        sheetsBestSellers: mockSheets,
+        orders: mockOrders,
+        syncedByCategory: mockSynced
+      });
+    }
+
+    // Live customer menu: prefer storeConfig.bestSellers synced from POS / Google Sheets via Firestore;
+    // also support local fallback if viewed on the same device
+    const synced = storeConfig && storeConfig.bestSellers && Object.keys(storeConfig.bestSellers).length > 0
+      ? storeConfig.bestSellers
+      : null;
+    if (synced) {
+      return window.computeTambayanBestSellers(items, { syncedByCategory: synced });
+    }
+    let fallbackSheets = [];
+    let fallbackOrders = [];
+    try {
+      const rawS = localStorage.getItem(STORAGE_KEYS.SHEETS_BEST);
+      if (rawS) fallbackSheets = JSON.parse(rawS) || [];
+      const rawO = localStorage.getItem(STORAGE_KEYS.ORDERS);
+      if (rawO) fallbackOrders = JSON.parse(rawO) || [];
+    } catch (e) {}
+    return window.computeTambayanBestSellers(items, {
+      sheetsBestSellers: fallbackSheets,
+      orders: fallbackOrders
+    });
+  }
+
+  function getOrderedBestSellerEntries() {
+    const byCat = (bestSellerInfo && bestSellerInfo.byCategory) || {};
+    const list = [];
+    (window.TAMBAYAN_CATEGORIES || []).forEach((cat) => {
+      if (!cat || cat.id === "all") return;
+      const win = byCat[cat.id];
+      if (!win) return;
+      const item = items.find((it) => it.id === win.itemId || it.name === win.name);
+      if (item) {
+        list.push({ cat, item, stat: win });
+      }
+    });
+    return list;
   }
 
   function loadSavedCart() {
@@ -133,10 +217,11 @@
       }
       if (window.applyTambayanCustomCategories) {
         window.applyTambayanCustomCategories(storeConfig.customCategories);
-        if (!window.TAMBAYAN_CATEGORIES.some((c) => c.id === activeCat)) activeCat = "all";
-        renderCategoryBar();
-        renderMenu();
+        if (activeCat !== BESTSELLERS_CAT_ID && !window.TAMBAYAN_CATEGORIES.some((c) => c.id === activeCat)) activeCat = "all";
       }
+      bestSellerInfo = computeCustomerBestSellers();
+      renderCategoryBar();
+      renderMenu();
       updateOrderingModeUI();
     });
 
@@ -144,6 +229,8 @@
       if (Array.isArray(remoteItems) && remoteItems.length > 0) {
         if (window.upgradeTambayanMenuDefaults) window.upgradeTambayanMenuDefaults(remoteItems);
         items = remoteItems;
+        bestSellerInfo = computeCustomerBestSellers();
+        renderCategoryBar();
         renderMenu();
       }
     });
@@ -189,69 +276,76 @@
   // Category & Menu Rendering
   function renderCategoryBar() {
     const bar = document.getElementById("qrCatBar");
-    bar.innerHTML = window.TAMBAYAN_CATEGORIES.map((c) => {
+    const hasBestSellers = getOrderedBestSellerEntries().length > 0;
+    if (activeCat === BESTSELLERS_CAT_ID && !hasBestSellers) activeCat = "all";
+
+    const chips = [];
+    window.TAMBAYAN_CATEGORIES.forEach((c) => {
       const cls = c.id === activeCat ? "cat-chip active" : "cat-chip";
-      return `<button class="${cls}" data-cat="${c.id}">${c.icon} ${escapeHtml(c.name)}</button>`;
-    }).join("");
+      chips.push(`<button class="${cls}" data-cat="${escapeHtml(c.id)}">${c.icon} ${escapeHtml(c.name)}</button>`);
+      if (c.id === "all" && hasBestSellers) {
+        const bCls = activeCat === BESTSELLERS_CAT_ID
+          ? "cat-chip bestseller-chip active"
+          : "cat-chip bestseller-chip";
+        chips.push(`<button class="${bCls}" data-cat="${BESTSELLERS_CAT_ID}">🔥 Best Sellers</button>`);
+      }
+    });
+    bar.innerHTML = chips.join("");
 
     bar.querySelectorAll(".cat-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeCat = btn.dataset.cat;
+        if (query) {
+          query = "";
+          const sInp = document.getElementById("qrSearch");
+          const cBtn = document.getElementById("qrSearchClear");
+          if (sInp) sInp.value = "";
+          if (cBtn) cBtn.style.display = "none";
+        }
         renderCategoryBar();
         renderMenu();
       });
     });
   }
 
-  function renderMenu() {
-    const container = document.getElementById("qrMenuContainer");
-    const q = query.trim().toLowerCase();
-    const catsToShow = window.TAMBAYAN_CATEGORIES.filter(
-      (c) => c.id !== "all" && (activeCat === "all" || c.id === activeCat)
-    );
+  function renderMenuCardHtml(it, extraCategoryLabel) {
+    const hotIced = it.modifiers && it.modifiers.includes("temp") ? "Hot / Iced" : "";
+    const subText = [hotIced, it.desc || ""].filter(Boolean).join(" • ");
+    const alcoholTag = isAlcoholItem(it) ? `<span class="menu-badge age18">18+ ID Checked</span>` : "";
+    const isBest = Boolean(bestSellerInfo && bestSellerInfo.isBestSeller && bestSellerInfo.isBestSeller(it));
+    const hasNonLegacyBadge = it.badge && (!window.isLegacyBestSellerBadge || !window.isLegacyBestSellerBadge(it.badge));
 
-    let html = "";
-    catsToShow.forEach((cat) => {
-      const catItems = items.filter((it) => {
-        if (it.category !== cat.id) return false;
-        if (q && !it.name.toLowerCase().includes(q) && !(it.desc || "").toLowerCase().includes(q)) return false;
-        return true;
-      });
-      if (catItems.length === 0) return;
+    let statusBadges = "";
+    if (!it.available) {
+      statusBadges += `<span class="menu-badge soldout">Sold Out</span>`;
+      if (isBest) statusBadges += `<span class="menu-badge bestseller">🔥 Best Seller</span>`;
+    } else {
+      if (isBest) statusBadges += `<span class="menu-badge bestseller">🔥 Best Seller</span>`;
+      else if (hasNonLegacyBadge) statusBadges += `<span class="menu-badge">${escapeHtml(it.badge)}</span>`;
+    }
+    if (extraCategoryLabel) {
+      statusBadges += `<span class="menu-badge cat-origin">${escapeHtml(extraCategoryLabel)}</span>`;
+    }
 
-      const note = CATEGORY_NOTES[cat.id];
-      html += `<section class="cat-section">
-        <div class="cat-heading">
-          <h2>${cat.icon} ${escapeHtml(cat.name)}</h2>
-          <span style="font-size:12px;color:var(--muted);">${catItems.length} items</span>
+    return `
+      <div class="menu-card ${it.available ? "" : "sold-out"} ${isBest && it.available ? "bestseller-card" : ""}">
+        <div class="menu-info">
+          <div class="menu-title-row">
+            <span class="menu-name">${escapeHtml(it.name)}</span>
+            ${statusBadges}
+            ${alcoholTag}
+          </div>
+          ${subText ? `<div class="menu-desc">${escapeHtml(subText)}</div>` : ""}
         </div>
-        ${note ? `<div class="cat-note">${escapeHtml(note)}</div>` : ""}
-        ${catItems.map((it) => {
-          const hotIced = it.modifiers && it.modifiers.includes("temp") ? "Hot / Iced" : "";
-          const subText = [hotIced, it.desc || ""].filter(Boolean).join(" • ");
-          const alcoholTag = isAlcoholItem(it) ? `<span class="menu-badge age18">18+ ID Checked</span>` : "";
-          return `
-            <div class="menu-card ${it.available ? "" : "sold-out"}">
-              <div class="menu-info">
-                <div class="menu-title-row">
-                  <span class="menu-name">${escapeHtml(it.name)}</span>
-                  ${!it.available ? `<span class="menu-badge soldout">Sold Out</span>` : it.badge ? `<span class="menu-badge">${escapeHtml(it.badge)}</span>` : ""}
-                  ${alcoholTag}
-                </div>
-                ${subText ? `<div class="menu-desc">${escapeHtml(subText)}</div>` : ""}
-              </div>
-              <div class="menu-right">
-                <span class="menu-price">${formatPHP(it.price)}</span>
-                ${it.available ? `<button class="add-wish-btn" data-add="${escapeHtml(it.id)}" aria-label="Add item">+</button>` : ""}
-              </div>
-            </div>
-          `;
-        }).join("")}
-      </section>`;
-    });
+        <div class="menu-right">
+          <span class="menu-price">${formatPHP(it.price)}</span>
+          ${it.available ? `<button class="add-wish-btn" data-add="${escapeHtml(it.id)}" aria-label="Add item">+</button>` : ""}
+        </div>
+      </div>
+    `;
+  }
 
-    container.innerHTML = html || `<div style="text-align:center;padding:48px 16px;color:var(--muted);">No items match "${escapeHtml(query)}".</div>`;
-
+  function bindAddButtons(container) {
     container.querySelectorAll("button[data-add]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const item = items.find((x) => x.id === btn.dataset.add);
@@ -263,6 +357,133 @@
         }
       });
     });
+  }
+
+  function renderMenu() {
+    const container = document.getElementById("qrMenuContainer");
+    const q = query.trim();
+    const bestEntries = getOrderedBestSellerEntries();
+
+    // Dedicated "🔥 Best Sellers" Category View
+    if (!q && activeCat === BESTSELLERS_CAT_ID) {
+      if (bestEntries.length === 0) {
+        container.innerHTML = `<div style="text-align:center;padding:48px 16px;color:var(--muted);">Best sellers will appear here as orders come in.</div>`;
+        return;
+      }
+      container.innerHTML = `
+        <section class="cat-section">
+          <div class="cat-heading">
+            <h2>🔥 Best Sellers by Category</h2>
+            <span style="font-size:12px;color:var(--muted);">${bestEntries.length} favorites</span>
+          </div>
+          <div class="cat-note">Our #1 most-ordered item in each category — updated from live cafe sales!</div>
+          ${bestEntries.map(({ cat, item }) => renderMenuCardHtml(item, `${cat.icon} ${cat.name}`)).join("")}
+        </section>
+      `;
+      bindAddButtons(container);
+      return;
+    }
+
+    // Smart Cross-Category Search: always searches across ALL categories regardless of previous tab
+    let matchedSet = null;
+    let scoreMap = {};
+    if (q) {
+      if (window.searchTambayanMenu) {
+        const res = window.searchTambayanMenu(items, q, window.TAMBAYAN_CATEGORIES, bestSellerInfo);
+        matchedSet = new Set(res.items.map((it) => it.id));
+        scoreMap = res.scoreMap || {};
+      } else {
+        const ql = q.toLowerCase();
+        matchedSet = new Set(
+          items
+            .filter((it) => it.name.toLowerCase().includes(ql) || (it.desc || "").toLowerCase().includes(ql))
+            .map((it) => it.id)
+        );
+      }
+    }
+
+    const catsToShow = window.TAMBAYAN_CATEGORIES.filter(
+      (c) => c.id !== "all" && (q || activeCat === "all" || c.id === activeCat)
+    );
+
+    let html = "";
+
+    // Spotlight horizontal rail at the top of "All Items" when not searching
+    const availableBestEntries = bestEntries.filter((e) => e.item.available !== false);
+    if (!q && activeCat === "all" && availableBestEntries.length > 0) {
+      html += `
+        <section class="bestseller-spotlight" aria-label="Best Sellers by Category">
+          <div class="bestseller-spotlight-head">
+            <div>
+              <div class="bestseller-spotlight-title">🔥 Customer Favorites</div>
+              <div class="bestseller-spotlight-sub">#1 Best-selling pick in each category</div>
+            </div>
+            <button type="button" class="bestseller-viewall-btn" id="viewAllBestSellersBtn">See All (${bestEntries.length}) &rarr;</button>
+          </div>
+          <div class="bestseller-rail">
+            ${availableBestEntries.map(({ cat, item }) => `
+              <div class="bestseller-rail-card">
+                <div>
+                  <div class="bestseller-rail-cat">${cat.icon} ${escapeHtml(cat.name)}</div>
+                  <div class="bestseller-rail-name">${escapeHtml(item.name)}</div>
+                </div>
+                <div class="bestseller-rail-foot">
+                  <span class="menu-price" style="font-size:15px;">${formatPHP(item.price)}</span>
+                  <button type="button" class="add-wish-btn" data-add="${escapeHtml(item.id)}" aria-label="Add ${escapeHtml(item.name)}">+</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </section>
+      `;
+    }
+
+    catsToShow.forEach((cat) => {
+      let catItems = items.filter((it) => {
+        if (it.category !== cat.id) return false;
+        if (matchedSet && !matchedSet.has(it.id)) return false;
+        return true;
+      });
+      if (catItems.length === 0) return;
+
+      if (q) {
+        catItems = catItems.slice().sort((a, b) => (scoreMap[b.id] || 0) - (scoreMap[a.id] || 0));
+      }
+
+      const note = CATEGORY_NOTES[cat.id];
+      html += `<section class="cat-section">
+        <div class="cat-heading">
+          <h2>${cat.icon} ${escapeHtml(cat.name)}</h2>
+          <span style="font-size:12px;color:var(--muted);">${catItems.length} ${catItems.length === 1 ? "item" : "items"}</span>
+        </div>
+        ${note && !q ? `<div class="cat-note">${escapeHtml(note)}</div>` : ""}
+        ${catItems.map((it) => renderMenuCardHtml(it, "")).join("")}
+      </section>`;
+    });
+
+    container.innerHTML = html || `<div style="text-align:center;padding:48px 16px;color:var(--muted);">
+      <div>No items match "${escapeHtml(query)}" across the menu.</div>
+      ${q ? `<button type="button" class="btn-outline" id="qrEmptyClearBtn" style="margin-top:12px;">Clear Search</button>` : ""}
+    </div>`;
+
+    const viewAllBtn = document.getElementById("viewAllBestSellersBtn");
+    if (viewAllBtn) {
+      viewAllBtn.addEventListener("click", () => {
+        activeCat = BESTSELLERS_CAT_ID;
+        renderCategoryBar();
+        renderMenu();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+
+    const emptyClr = document.getElementById("qrEmptyClearBtn");
+    if (emptyClr) {
+      emptyClr.addEventListener("click", () => {
+        document.getElementById("qrSearchClear").click();
+      });
+    }
+
+    bindAddButtons(container);
   }
 
   // Customer Item Modifier Sheet
@@ -710,9 +931,25 @@
   }
 
   // UI Event Bindings
-  document.getElementById("qrSearch").addEventListener("input", (e) => {
+  const qrSearchInput = document.getElementById("qrSearch");
+  const qrSearchClearBtn = document.getElementById("qrSearchClear");
+  qrSearchInput.addEventListener("input", (e) => {
     query = e.target.value;
+    qrSearchClearBtn.style.display = query ? "inline-flex" : "none";
+    if (query.trim() && activeCat !== "all") {
+      activeCat = "all";
+      renderCategoryBar();
+      const barEl = document.getElementById("qrCatBar");
+      if (barEl) barEl.scrollLeft = 0;
+    }
     renderMenu();
+  });
+  qrSearchClearBtn.addEventListener("click", () => {
+    qrSearchInput.value = "";
+    query = "";
+    qrSearchClearBtn.style.display = "none";
+    renderMenu();
+    qrSearchInput.focus();
   });
 
   document.getElementById("wishBar").addEventListener("click", () => {
@@ -743,7 +980,7 @@
 
   // Init
   (function initVersionBadges() {
-    const ver = window.TAMBAYAN_APP_VERSION || "v1.27";
+    const ver = window.TAMBAYAN_APP_VERSION || "v1.28";
     document.querySelectorAll("[data-app-version]").forEach((el) => {
       el.textContent = ver;
       el.addEventListener("click", () => {
@@ -764,6 +1001,21 @@
       });
     });
   })();
+  if (IS_MOCK) {
+    const mockBanner = document.createElement("div");
+    mockBanner.className = "mock-qr-banner";
+    mockBanner.innerHTML = `
+      <span>🧪 <strong>MOCK CUSTOMER MENU</strong> — Showing Best Sellers per category from sample Google Sheets data</span>
+      <a href="index.html?mock=1">🧾 Open Mock POS Register &rarr;</a>
+    `;
+    document.body.insertBefore(mockBanner, document.body.firstChild);
+    window.addEventListener("storage", () => {
+      items = loadFallbackMenu();
+      bestSellerInfo = computeCustomerBestSellers();
+      renderCategoryBar();
+      renderMenu();
+    });
+  }
   renderCategoryBar();
   renderMenu();
   updateOrderingModeUI();

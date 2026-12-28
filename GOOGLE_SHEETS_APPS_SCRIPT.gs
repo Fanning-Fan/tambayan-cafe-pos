@@ -126,11 +126,12 @@ function doGet() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const txSheet = ss.getSheetByName(TAB_TX);
   const existing = readExistingTransactions_(txSheet);
-  rebuildSummaries_(ss, existing.rows);
+  const bestSellers = rebuildSummaries_(ss, existing.rows);
   return jsonOut_({
     ok: true,
     service: "Tambayan Cafe Google Sheets Live Dashboard Ready",
-    tabs: [TAB_OVERVIEW, TAB_VISUALS, TAB_SUMMARY, TAB_TX, TAB_TOP]
+    tabs: [TAB_OVERVIEW, TAB_VISUALS, TAB_SUMMARY, TAB_TX, TAB_TOP],
+    bestSellers: bestSellers
   });
 }
 
@@ -219,9 +220,14 @@ function doPost(e) {
     });
 
     writeTransactionsStyled_(txSheet, existingValues);
-    rebuildSummaries_(ss, existingValues);
+    const bestSellers = rebuildSummaries_(ss, existingValues);
 
-    return jsonOut_({ ok: true, synced: incomingOrders.length, totalRows: existingValues.length });
+    return jsonOut_({
+      ok: true,
+      synced: incomingOrders.length,
+      totalRows: existingValues.length,
+      bestSellers: bestSellers
+    });
   } catch (err) {
     return jsonOut_({ ok: false, error: String(err && err.message ? err.message : err) });
   } finally {
@@ -632,7 +638,7 @@ function rebuildSummaries_(ss, txRows) {
     const itemsCell = String(r[9] || "");
     if (itemsCell) {
       itemsCell.split("; ").forEach(function (part) {
-        const m = part.match(/^(\d+)x\s+([^\(\[]+)/);
+        const m = part.match(/^(\d+)x\s+(.+?)(?:\s+\((?!1 pc\)|Shot\)|Regular\)|Double Scooped\)).*)?(?:\s+\[₱[\d\.]+\])?$/);
         if (m) {
           const qty = Number(m[1]) || 1;
           const baseName = m[2].trim();
@@ -759,6 +765,7 @@ function rebuildSummaries_(ss, txRows) {
 
   // 3. Refresh Sales Overview Dashboard (preserving user's chosen From/To filter dates!)
   paintOverviewDashboard_(ss, sortedItems, totalUnitsAll, totalItemRevAll);
+  return sortedItems;
 }
 
 /* ==========================================================================
@@ -1131,18 +1138,35 @@ const ITEM_CATEGORY_LOOKUP_ = [
   ["Green Apple Rush", "Shakes & Coolers"], ["Blue Sparky Lemonade", "Shakes & Coolers"], ["Mango Milkshake", "Shakes & Coolers"],
   ["Banana Milkshake", "Shakes & Coolers"], ["Avocado Milkshake", "Shakes & Coolers"], ["Watermelon Milkshake", "Shakes & Coolers"],
   ["Vanilla Milkshake", "Shakes & Coolers"], ["Strawberry Milkshake", "Shakes & Coolers"], ["Blueberry Milkshake", "Shakes & Coolers"],
-  ["Halo-Halo", "Shakes & Coolers"], ["Wings Combo Meal", "Tambayan Wings"], ["8 Pieces Wings Platter", "Tambayan Wings"],
+  ["Halo-Halo", "Shakes & Coolers"], ["Halo-Halo (Regular)", "Shakes & Coolers"], ["Halo-Halo (Double Scooped)", "Shakes & Coolers"],
+  ["Wings Combo Meal", "Tambayan Wings"], ["8 Pieces Wings Platter", "Tambayan Wings"],
   ["15 Pieces Wings Platter", "Tambayan Wings"], ["Extra Cup of Rice", "Tambayan Wings"], ["Extra Glass of Drink", "Tambayan Wings"],
   ["Pork Tapsilog", "Silogs & Meals"], ["Beef Tapsilog", "Silogs & Meals"], ["Hotsilog", "Silogs & Meals"],
   ["Longsilog", "Silogs & Meals"], ["Cornsilog", "Silogs & Meals"], ["Spamsilog", "Silogs & Meals"],
   ["Sizzling Sisig", "Silogs & Meals"], ["Sizzling Sisig w/ Egg", "Silogs & Meals"], ["Bicol Express", "Silogs & Meals"],
-  ["Siomai", "Bites & Burgers"], ["Squid Roll", "Bites & Burgers"], ["Squid Ball", "Bites & Burgers"],
-  ["Fish Ball", "Bites & Burgers"], ["Tempura", "Bites & Burgers"], ["Kikiam", "Bites & Burgers"],
+  ["Siomai", "Bites & Burgers"], ["Siomai (1 pc)", "Bites & Burgers"],
+  ["Squid Roll", "Bites & Burgers"], ["Squid Roll (1 pc)", "Bites & Burgers"],
+  ["Squid Ball", "Bites & Burgers"], ["Squid Ball (1 pc)", "Bites & Burgers"],
+  ["Fish Ball", "Bites & Burgers"], ["Fish Ball (1 pc)", "Bites & Burgers"],
+  ["Tempura", "Bites & Burgers"], ["Tempura (1 pc)", "Bites & Burgers"],
+  ["Kikiam", "Bites & Burgers"], ["Kikiam (1 pc)", "Bites & Burgers"],
   ["Cheese Tteokbokki", "Bites & Burgers"], ["Cheese Ramen", "Bites & Burgers"], ["Buldak Carbonara", "Bites & Burgers"],
   ["Buldak Cream Carbonara", "Bites & Burgers"], ["Buldak Sweet N Spicy", "Bites & Burgers"], ["Buldak Cheese", "Bites & Burgers"],
   ["French Fries", "Bites & Burgers"], ["Burger", "Bites & Burgers"], ["Burger w/ Egg", "Bites & Burgers"],
   ["Burger w/ Cheese N Egg", "Bites & Burgers"], ["Burger Overload", "Bites & Burgers"], ["Coke", "Bottled & Cans"],
-  ["Coke Zero", "Bottled & Cans"], ["350 ml Water", "Bottled & Cans"], ["Calli", "Bottled & Cans"], ["Red Horse Canned", "Bottled & Cans"]
+  ["Coke Zero", "Bottled & Cans"], ["350 ml Water", "Bottled & Cans"], ["Calli", "Bottled & Cans"], ["Red Horse Canned", "Bottled & Cans"],
+  ["Bacardi Gold (Shot)", "Spirits"], ["Absolut Vodka (Shot)", "Spirits"], ["Fortunela (Shot)", "Spirits"],
+  ["Arbor Mist (Shot)", "Spirits"], ["Laika (Shot)", "Spirits"], ["Fontana Sweet Red (Shot)", "Spirits"],
+  ["Tia Maria (Shot)", "Spirits"], ["Jose Cuervo (Shot)", "Spirits"], ["Johnnie Walker Black Label (Shot)", "Spirits"],
+  ["Johnnie Walker Red (Shot)", "Spirits"], ["Jack Daniel's (Shot)", "Spirits"], ["Johnnie Walker Double Black (Shot)", "Spirits"],
+  ["Fundador Exclusivo (Shot)", "Spirits"], ["Johnnie Walker Aged (Shot)", "Spirits"], ["Woodbridge Cabernet Sauvignon (Shot)", "Spirits"],
+  ["Yellow Tail (Shot)", "Spirits"], ["Four Roses (Shot)", "Spirits"], ["Tanqueray London Dry Gin (Shot)", "Spirits"],
+  ["Tequila Rose (Shot)", "Spirits"], ["Baileys (Shot)", "Spirits"], ["Johnnie Walker Blonde (Shot)", "Spirits"],
+  ["Johnnie Walker Green Label (Shot)", "Spirits"], ["Bacardi White (Shot)", "Spirits"], ["Russian Standard Vodka (Shot)", "Spirits"],
+  ["Captain Morgan (Shot)", "Spirits"], ["Scottish Legacy (Shot)", "Spirits"], ["Dewar's (Shot)", "Spirits"],
+  ["Canadian Club (Shot)", "Spirits"], ["Obikwa Merlot (Shot)", "Spirits"], ["Cossack Vodka (Shot)", "Spirits"],
+  ["Benchmark (Shot)", "Spirits"], ["Smirnoff Vodka (Shot)", "Spirits"], ["Paul Madison (Shot)", "Spirits"],
+  ["Bacardi Black (Shot)", "Spirits"], ["VAT 69 (Shot)", "Spirits"], ["Rare J&B (Shot)", "Spirits"]
 ];
 
 function ensureVisualAnalyticsAndCharts_(ss) {
