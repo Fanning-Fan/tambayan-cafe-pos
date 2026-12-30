@@ -523,10 +523,14 @@
     const txt = document.getElementById("netText");
     if (online) {
       dot.classList.remove("offline");
-      txt.textContent = Cloud.isConfigured && staffUser ? "Live QR • Synced" : "Online • Local";
+      txt.textContent = Cloud.isConfigured && staffUser ? "Live QR • Synced" : "Online • Staff Locked";
     } else {
       dot.classList.add("offline");
       txt.textContent = "Offline • Saving Locally";
+    }
+    const staffWarnBanner = document.getElementById("staffSyncWarningBanner");
+    if (staffWarnBanner) {
+      staffWarnBanner.style.display = Cloud.isConfigured && !IS_MOCK && !staffUser ? "flex" : "none";
     }
   }
   let cloudBatchPushInFlight = false;
@@ -613,11 +617,18 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       updateClockAndNet();
+      pollPendingQrOrdersFromServer();
       runRoutineAutoSyncTick(true);
     }
   });
-  window.addEventListener("focus", () => runRoutineAutoSyncTick(true));
-  window.addEventListener("pageshow", () => runRoutineAutoSyncTick(true));
+  window.addEventListener("focus", () => {
+    pollPendingQrOrdersFromServer();
+    runRoutineAutoSyncTick(true);
+  });
+  window.addEventListener("pageshow", () => {
+    pollPendingQrOrdersFromServer();
+    runRoutineAutoSyncTick(true);
+  });
 
   setInterval(updateClockAndNet, 15000);
   setInterval(() => runRoutineAutoSyncTick(false), ROUTINE_HEARTBEAT_MS);
@@ -684,8 +695,17 @@
       }
     });
 
+    const unlockBannerBtn = document.getElementById("unlockFromBannerBtn");
+    if (unlockBannerBtn) {
+      unlockBannerBtn.addEventListener("click", () => {
+        switchToTab("menu-qr");
+        const pinInp = document.getElementById("staffPinInput");
+        if (pinInp) pinInp.focus();
+      });
+    }
+
     lockPosBtn.addEventListener("click", async () => {
-      if (confirm("Lock this POS tablet? You will need the Staff PIN to unlock it again.")) {
+      if (confirm("Lock this POS tablet? Note: Live QR Phone Orders & Cloud Sync will pause on this tablet until you enter the Staff PIN again.")) {
         await Cloud.signOutStaff();
       }
     });
@@ -703,16 +723,97 @@
     });
   }
 
+  let unsubIncomingQr = null;
+  let qrWatchdogInterval = null;
+  let qrReminderChimeInterval = null;
+  const ackedQrIdsInSession = new Set();
+
+  function ackAndIngestIncomingQrOrders(incomingList, shouldChimeOnNew) {
+    if (!Array.isArray(incomingList)) return;
+    let changed = false;
+    let playBell = false;
+
+    incomingList.forEach((cOrd) => {
+      if (!cOrd || !cOrd.id) return;
+      if (!cOrd.dateStr && cOrd.createdAt) {
+        cOrd.dateStr = localDateStr(new Date(cOrd.createdAt));
+      }
+      // Immediately send receipt confirmation back to Firestore so customer's phone flips to "✅ Confirmed on Counter Tablet!"
+      if (cOrd.status === "pending_verification" && !cOrd.posReceivedAt && !ackedQrIdsInSession.has(cOrd.id) && navigator.onLine && Cloud.ackIncomingOrder) {
+        ackedQrIdsInSession.add(cOrd.id);
+        cOrd.posReceivedAt = new Date().toISOString();
+        Cloud.ackIncomingOrder(cOrd.id).catch(() => {
+          ackedQrIdsInSession.delete(cOrd.id);
+        });
+      }
+      if (cOrd.status === "pending_verification" && !knownPendingIds.has(cOrd.id)) {
+        knownPendingIds.add(cOrd.id);
+        if (shouldChimeOnNew) playBell = true;
+      }
+      const existingIdx = orders.findIndex((o) => o.id === cOrd.id);
+      if (existingIdx === -1) {
+        orders.unshift(cOrd);
+        changed = true;
+      } else if (orders[existingIdx].status === "pending_verification") {
+        orders[existingIdx] = Object.assign({}, orders[existingIdx], cOrd);
+        changed = true;
+      }
+    });
+
+    if (changed) {
+      orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      saveOrders();
+      if (document.getElementById("tab-orders").classList.contains("active")) {
+        renderOrders();
+      }
+    }
+    if (playBell) {
+      Cloud.playChime("incoming");
+    }
+  }
+
+  async function pollPendingQrOrdersFromServer() {
+    if (!navigator.onLine || !Cloud.isConfigured || !staffUser || !Cloud.fetchPendingQrOrdersFromServer) return;
+    try {
+      const serverPending = await Cloud.fetchPendingQrOrdersFromServer();
+      ackAndIngestIncomingQrOrders(serverPending, true);
+    } catch (e) {}
+  }
+
   function teardownCloudListeners() {
     if (unsubOrders) { unsubOrders(); unsubOrders = null; }
+    if (unsubIncomingQr) { unsubIncomingQr(); unsubIncomingQr = null; }
     if (unsubStore) { unsubStore(); unsubStore = null; }
     if (unsubMenu) { unsubMenu(); unsubMenu = null; }
     if (unsubSheets) { unsubSheets(); unsubSheets = null; }
+    if (qrWatchdogInterval) { clearInterval(qrWatchdogInterval); qrWatchdogInterval = null; }
+    if (qrReminderChimeInterval) { clearInterval(qrReminderChimeInterval); qrReminderChimeInterval = null; }
     initialCloudSyncDone = false;
   }
 
   function startCloudListeners() {
     teardownCloudListeners();
+
+    if (Cloud.listenIncomingQrOrders) {
+      unsubIncomingQr = Cloud.listenIncomingQrOrders((incomingList) => {
+        ackAndIngestIncomingQrOrders(incomingList, true);
+      });
+    }
+
+    // 15s server watchdog ensures iPad catches QR orders even if iOS Safari dropped a WebSocket during screen dim/sleep
+    qrWatchdogInterval = setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine && storeConfig.qrOrderingOpen) {
+        pollPendingQrOrdersFromServer();
+      }
+    }, 15000);
+
+    // Gentle 30s reminder chime while an unverified QR order is still waiting at the counter
+    qrReminderChimeInterval = setInterval(() => {
+      const waiting = orders.filter((o) => o.status === "pending_verification");
+      if (waiting.length > 0 && document.visibilityState === "visible") {
+        Cloud.playChime("incoming");
+      }
+    }, 30000);
 
     if (Cloud.listenSheetsConfig) {
       unsubSheets = Cloud.listenSheetsConfig((cfg) => {
@@ -767,9 +868,18 @@
         if (!cOrd.dateStr && cOrd.createdAt) {
           cOrd.dateStr = localDateStr(new Date(cOrd.createdAt));
         }
-        if (cOrd.status === "pending_verification" && !knownPendingIds.has(cOrd.id)) {
-          knownPendingIds.add(cOrd.id);
-          if (initialCloudSyncDone) hasBrandNewPending = true;
+        if (cOrd.status === "pending_verification") {
+          if (!cOrd.posReceivedAt && !ackedQrIdsInSession.has(cOrd.id) && navigator.onLine && Cloud.ackIncomingOrder) {
+            ackedQrIdsInSession.add(cOrd.id);
+            cOrd.posReceivedAt = new Date().toISOString();
+            Cloud.ackIncomingOrder(cOrd.id).catch(() => {
+              ackedQrIdsInSession.delete(cOrd.id);
+            });
+          }
+          if (!knownPendingIds.has(cOrd.id)) {
+            knownPendingIds.add(cOrd.id);
+            if (initialCloudSyncDone) hasBrandNewPending = true;
+          }
         }
         const localPrev = byId.get(cOrd.id);
         if (

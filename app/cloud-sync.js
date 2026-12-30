@@ -15,14 +15,22 @@
   let app = null;
   let auth = null;
   let db = null;
+  const isCustomerMenuPage = /\/menu\.html$/i.test(window.location.pathname || "");
 
   if (isConfigured) {
     try {
       app = window.firebase.apps.length ? window.firebase.app() : window.firebase.initializeApp(cfg);
-      auth = window.firebase.auth();
+      auth = typeof window.firebase.auth === "function" ? window.firebase.auth() : null;
       db = window.firebase.firestore();
-      // Enable offline persistence for slow/spotty cafe Wi-Fi
-      db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+      // Auto-detect long polling so Philippine mobile data carriers (Smart/GOMO/Globe NATs) never hang WebChannel
+      try {
+        db.settings({ experimentalAutoDetectLongPolling: true, merge: true });
+      } catch (sErr) {}
+      // Enable IndexedDB offline persistence ONLY on the Staff POS tablet (never on customer QR phones,
+      // where IndexedDB locks cause startup lag and can trap orders in local phone cache without reaching server!)
+      if (!isCustomerMenuPage && auth) {
+        db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+      }
     } catch (err) {
       console.warn("Firebase init warning:", err);
     }
@@ -113,7 +121,7 @@
   }
 
   window.TambayanCloud = {
-    isConfigured: Boolean(db && auth),
+    isConfigured: Boolean(db),
     auth,
     db,
     playChime,
@@ -245,13 +253,13 @@
       });
     },
 
-    // Staff: listen to orders across history (raised from 250 so multi-month sales stay synced across tablets)
+    // Staff: listen to orders across history (1500 covers multi-month history smoothly on iPad 2GB RAM)
     listenStaffOrders(cb) {
       if (!db) return () => {};
       return db
         .collection("orders")
         .orderBy("createdAt", "desc")
-        .limit(5000)
+        .limit(1500)
         .onSnapshot(
           (snap) => {
             const list = [];
@@ -262,30 +270,108 @@
         );
     },
 
+    // Staff: dedicated ultra-fast listener exclusively for incoming QR orders (immune to phone clock skew or history size)
+    listenIncomingQrOrders(cb) {
+      if (!db) return () => {};
+      return db
+        .collection("orders")
+        .where("status", "==", "pending_verification")
+        .onSnapshot(
+          (snap) => {
+            const list = [];
+            snap.forEach((doc) => list.push(Object.assign({ id: doc.id }, doc.data())));
+            cb(list);
+          },
+          (err) => console.warn("Incoming QR listener error:", err)
+        );
+    },
+
+    // Staff: explicit server pull for pending QR orders on iPad wake / periodic watchdog
+    async fetchPendingQrOrdersFromServer() {
+      if (!db) return [];
+      const snap = await db
+        .collection("orders")
+        .where("status", "==", "pending_verification")
+        .get({ source: "server" });
+      const list = [];
+      snap.forEach((doc) => list.push(Object.assign({ id: doc.id }, doc.data())));
+      return list;
+    },
+
+    // Staff POS: write immediate receipt confirmation timestamp so customer's phone knows the counter iPad got it
+    async ackIncomingOrder(orderId) {
+      if (!db || !orderId) return;
+      await db.collection("orders").doc(orderId).update({
+        posReceivedAt: new Date().toISOString()
+      });
+    },
+
     async upsertOrder(order) {
       if (!db || !order || !order.id) return;
       const copy = Object.assign({}, order, { updatedAt: new Date().toISOString() });
       await db.collection("orders").doc(order.id).set(copy, { merge: true });
     },
 
-    // Customer: submit new pending_verification QR order & listen to that single order ID
+    // Customer: submit new pending_verification QR order & strictly verify server commit before returning
     async submitCustomerOrder(orderPayload) {
       if (!db) throw new Error("Online ordering is currently unavailable.");
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        throw new Error("Your phone is offline. Please turn on Mobile Data or Wi-Fi and try again.");
+      }
       const id = orderPayload.id || generateSecureOrderId();
+      const nowIso = new Date().toISOString();
       const docData = Object.assign({}, orderPayload, {
         id,
         source: "qr",
         status: "pending_verification",
-        createdAt: new Date().toISOString()
+        createdAt: nowIso
       });
-      await db.collection("orders").doc(id).set(docData);
-      return docData;
+      if (window.firebase && window.firebase.firestore && window.firebase.firestore.FieldValue) {
+        docData.serverCreatedAt = window.firebase.firestore.FieldValue.serverTimestamp();
+      }
+      const docRef = db.collection("orders").doc(id);
+
+      let timeoutId = null;
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(new Error("Connection timed out — weak mobile signal. Your cart is still saved; please tap Submit again or show your screen at the counter."));
+        }, 12000);
+      });
+
+      try {
+        await Promise.race([
+          (async () => {
+            await docRef.set(docData);
+            // Force a direct read from Google's Firestore server to guarantee it isn't just sitting in a local buffer
+            const serverSnap = await docRef.get({ source: "server" });
+            if (!serverSnap.exists || serverSnap.metadata.fromCache || serverSnap.metadata.hasPendingWrites) {
+              throw new Error("Server did not confirm receipt yet — please retry with stable signal.");
+            }
+          })(),
+          timeoutPromise
+        ]);
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
+
+      return Object.assign({}, docData, { createdAt: nowIso, id });
     },
 
     listenSingleOrder(orderId, cb) {
       if (!db || !orderId) return () => {};
       return db.collection("orders").doc(orderId).onSnapshot(
-        (snap) => cb(snap.exists ? Object.assign({ id: snap.id }, snap.data()) : null),
+        { includeMetadataChanges: true },
+        (snap) => {
+          if (!snap.exists) {
+            cb(null);
+            return;
+          }
+          cb(
+            Object.assign({ id: snap.id }, snap.data(), {
+              _fromServer: !snap.metadata.fromCache && !snap.metadata.hasPendingWrites
+            })
+          );
+        },
         () => {}
       );
     }

@@ -2,25 +2,8 @@
 
 (function () {
   const IS_MOCK = Boolean(window.TAMBAYAN_IS_MOCK);
-  const isLocalDevHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-  if (!IS_MOCK && !isLocalDevHost && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (!refreshing) {
-        refreshing = true;
-        window.location.reload();
-      }
-    });
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").then((reg) => {
-        reg.update().catch(() => {});
-        setInterval(() => reg.update().catch(() => {}), 45000);
-        document.addEventListener("visibilitychange", () => {
-          if (document.visibilityState === "visible") reg.update().catch(() => {});
-        });
-      }).catch(() => {});
-    });
-  }
+  // Note: Do NOT register the heavy POS Service Worker (which pre-caches 250KB+ pos.js/styles.css)
+  // or attach a controllerchange auto-reload on customer QR phones — keeps mobile scanning fast & jitter-free!
 
   const KEY_PREFIX = IS_MOCK ? "tambayan_mock_" : "tambayan_";
   const STORAGE_KEYS = {
@@ -68,6 +51,14 @@
   let trackedOrderData = null;
   let unsubTracked = null;
   let lastNotifiedReadyId = "";
+  let lastAckedOrderId = "";
+  let posAckWaitTimer = null;
+  let posAckTimedOut = false;
+
+  // Render coalescing state (prevents 3x full-menu DOM rebuilds on cloud startup)
+  let menuRenderRaf = null;
+  let lastMenuRenderSig = "";
+  let searchDebounceTimer = null;
 
   function loadFallbackMenu() {
     try {
@@ -212,6 +203,9 @@
     Cloud.listenStoreConfig((cfg) => {
       if (cfg) {
         storeConfig = Object.assign({}, storeConfig, cfg);
+        try {
+          localStorage.setItem(STORAGE_KEYS.STORE_CFG, JSON.stringify(storeConfig));
+        } catch (e) {}
       } else {
         storeConfig.qrOrderingOpen = true;
       }
@@ -220,8 +214,7 @@
         if (activeCat !== BESTSELLERS_CAT_ID && !window.TAMBAYAN_CATEGORIES.some((c) => c.id === activeCat)) activeCat = "all";
       }
       bestSellerInfo = computeCustomerBestSellers();
-      renderCategoryBar();
-      renderMenu();
+      scheduleMenuRefresh();
       updateOrderingModeUI();
     });
 
@@ -229,9 +222,11 @@
       if (Array.isArray(remoteItems) && remoteItems.length > 0) {
         if (window.upgradeTambayanMenuDefaults) window.upgradeTambayanMenuDefaults(remoteItems);
         items = remoteItems;
+        try {
+          localStorage.setItem(STORAGE_KEYS.MENU, JSON.stringify(remoteItems));
+        } catch (e) {}
         bestSellerInfo = computeCustomerBestSellers();
-        renderCategoryBar();
-        renderMenu();
+        scheduleMenuRefresh();
       }
     });
 
@@ -349,18 +344,56 @@
     `;
   }
 
+  function computeMenuRenderSig() {
+    const bestKey = JSON.stringify((bestSellerInfo && bestSellerInfo.bestSellerIds) || {});
+    const catKey = (window.TAMBAYAN_CATEGORIES || []).map((c) => `${c.id}:${c.name}:${c.icon}`).join("|");
+    const itemsKey = items.map((i) => `${i.id}:${i.name}:${i.price}:${i.available !== false ? 1 : 0}:${i.category}:${i.badge || ""}:${i.desc || ""}:${(i.customModifiers ? JSON.stringify(i.customModifiers) : (i.modifiers || []).join(","))}`).join(";");
+    return `${activeCat}::${query.trim()}::${catKey}::${bestKey}::${itemsKey}`;
+  }
+
+  function scheduleMenuRefresh(forceImmediate) {
+    if (forceImmediate) {
+      if (menuRenderRaf) {
+        cancelAnimationFrame(menuRenderRaf);
+        menuRenderRaf = null;
+      }
+      renderCategoryBar();
+      renderMenu();
+      return;
+    }
+    if (menuRenderRaf) return;
+    menuRenderRaf = requestAnimationFrame(() => {
+      menuRenderRaf = null;
+      const nextSig = computeMenuRenderSig();
+      if (nextSig === lastMenuRenderSig) return;
+      renderCategoryBar();
+      renderMenu();
+    });
+  }
+
+  // Event delegation on #qrMenuContainer (1 listener total instead of 145 per render, with instant tap feedback!)
+  let menuContainerBound = false;
   function bindAddButtons(container) {
-    container.querySelectorAll("button[data-add]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const item = items.find((x) => x.id === btn.dataset.add);
-        if (!item || !item.available) return;
-        const groups = window.getTambayanItemModifiers ? window.getTambayanItemModifiers(item) : [];
-        if (groups.length > 0) {
-          openCustomerModModal(item);
-        } else {
-          addCartItem(item, [], 0, "", 1);
-        }
-      });
+    lastMenuRenderSig = computeMenuRenderSig();
+    if (menuContainerBound) return;
+    menuContainerBound = true;
+    container.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("button[data-add]");
+      if (!btn) return;
+      const item = items.find((x) => x.id === btn.dataset.add);
+      if (!item || !item.available) return;
+      const groups = window.getTambayanItemModifiers ? window.getTambayanItemModifiers(item) : [];
+      if (groups.length > 0) {
+        openCustomerModModal(item);
+      } else {
+        addCartItem(item, [], 0, "", 1);
+        btn.classList.add("just-added");
+        btn.textContent = "✓";
+        setTimeout(() => {
+          btn.classList.remove("just-added");
+          btn.textContent = "+";
+        }, 420);
+      }
     });
   }
 
@@ -709,8 +742,12 @@
     document.getElementById("alcoholCheckoutNotice").style.display = hasAlcohol ? "block" : "none";
 
     bar.classList.toggle("visible", count > 0);
-    if (count === 0) document.getElementById("wishSheet").classList.remove("open");
-    renderCartItems();
+    const wishSheetEl = document.getElementById("wishSheet");
+    if (count === 0) {
+      wishSheetEl.classList.remove("open");
+    } else if (wishSheetEl.classList.contains("open")) {
+      renderCartItems();
+    }
   }
 
   function renderCartItems() {
@@ -773,7 +810,8 @@
   document.getElementById("submitQrOrderBtn").addEventListener("click", async () => {
     if (!isLiveOrderingEnabled() || cart.length === 0) return;
 
-    const customerName = document.getElementById("custNameInput").value.trim();
+    const rawName = document.getElementById("custNameInput").value.trim();
+    const customerName = rawName.slice(0, 80);
     if (!customerName) {
       alert("Please enter your Name so our team knows whose order this is.");
       document.getElementById("custNameInput").focus();
@@ -792,7 +830,7 @@
 
     const btn = document.getElementById("submitQrOrderBtn");
     btn.disabled = true;
-    btn.textContent = "Sending Order...";
+    btn.textContent = "📡 Sending to Counter Tablet...";
 
     try {
       const payload = {
@@ -821,6 +859,9 @@
       localStorage.setItem(STORAGE_KEYS.CUST_NAME, customerName);
       localStorage.setItem(STORAGE_KEYS.ACTIVE_ORDER, created.id);
 
+      trackedOrderData = created;
+      posAckTimedOut = false;
+
       cart = [];
       saveCart();
       updateCartBar();
@@ -844,19 +885,49 @@
     }
   });
 
-  // Live Order Status Tracker
+  // Live Order Status Tracker (with True 2-Way Counter Tablet Receipt Confirmation!)
   function subscribeToTrackedOrder(orderId, openModalImmediately) {
     trackedOrderId = orderId;
     if (unsubTracked) {
       unsubTracked();
       unsubTracked = null;
     }
+    if (posAckWaitTimer) {
+      clearTimeout(posAckWaitTimer);
+      posAckWaitTimer = null;
+    }
+    posAckTimedOut = false;
+
     if (openModalImmediately) {
+      renderPinnedTracker();
+      renderTrackerModal();
       document.getElementById("trackerSheet").classList.add("open");
     }
 
+    // If counter iPad hasn't written posReceivedAt within 8 seconds, switch UI honestly to "Show Screen at Counter"
+    posAckWaitTimer = setTimeout(() => {
+      if (trackedOrderData && trackedOrderData.id === orderId && trackedOrderData.status === "pending_verification" && !trackedOrderData.posReceivedAt) {
+        posAckTimedOut = true;
+        renderPinnedTracker();
+        renderTrackerModal();
+      }
+    }, 8000);
+
     unsubTracked = Cloud.listenSingleOrder(orderId, (ord) => {
       if (!ord) return;
+      if (ord.posReceivedAt && lastAckedOrderId !== ord.id) {
+        lastAckedOrderId = ord.id;
+        posAckTimedOut = false;
+        if (posAckWaitTimer) {
+          clearTimeout(posAckWaitTimer);
+          posAckWaitTimer = null;
+        }
+        if (navigator.vibrate) navigator.vibrate(70);
+      }
+      if (ord.status !== "pending_verification" && posAckWaitTimer) {
+        clearTimeout(posAckWaitTimer);
+        posAckWaitTimer = null;
+      }
       if (ord.status === "ready" && lastNotifiedReadyId !== ord.id) {
         lastNotifiedReadyId = ord.id;
         Cloud.playChime("ready");
@@ -877,15 +948,24 @@
     }
     wrap.style.display = "block";
     const st = trackedOrderData.status;
-    inner.classList.toggle("ready", st === "ready");
+    const isTabletAcked = Boolean(trackedOrderData.posReceivedAt) || st === "preparing" || st === "ready" || st === "completed";
+    inner.classList.toggle("ready", st === "ready" || (st === "pending_verification" && isTabletAcked));
 
     const titleEl = document.getElementById("pinnedTrackerTitle");
     const subEl = document.getElementById("pinnedTrackerSub");
     const numStr = trackedOrderData.orderNumber ? `#${trackedOrderData.orderNumber} • ` : "";
 
     if (st === "pending_verification") {
-      titleEl.textContent = `⏳ ${trackedOrderData.customerName} — Please Pay at Counter`;
-      subEl.textContent = `Pay ${formatPHP(trackedOrderData.total)} (Cash or GCash) at the counter to start prep`;
+      if (isTabletAcked) {
+        titleEl.textContent = `✅ Received on Tablet — Pay at Counter`;
+        subEl.textContent = `${trackedOrderData.customerName} • Pay ${formatPHP(trackedOrderData.total)} at counter to start prep`;
+      } else if (posAckTimedOut) {
+        titleEl.textContent = `⚠️ Please Show Screen at Counter`;
+        subEl.textContent = `${trackedOrderData.customerName} • ${formatPHP(trackedOrderData.total)} (Waiting for counter tablet Wi-Fi)`;
+      } else {
+        titleEl.textContent = `📡 Ringing Counter Tablet...`;
+        subEl.textContent = `${trackedOrderData.customerName} • Confirming receipt with counter iPad...`;
+      }
     } else if (st === "preparing") {
       titleEl.textContent = `☕ ${numStr}Preparing Your Order!`;
       subEl.textContent = "Payment confirmed • Tap to view details";
@@ -907,14 +987,28 @@
     if (!trackedOrderData) return;
     const o = trackedOrderData;
     const st = o.status;
+    const isTabletAcked = Boolean(o.posReceivedAt) || st === "preparing" || st === "ready" || st === "completed";
     const numStr = o.orderNumber ? `Order #${o.orderNumber} • ` : "";
     document.getElementById("trackerOrderMeta").textContent = `${numStr}${o.customerName} • ${o.orderType}`;
 
     let headline = "";
     let message = "";
+    let cardClass = st;
     if (st === "pending_verification") {
-      headline = "⏳ Please Pay at the Counter";
-      message = `We received your order! Please pay <strong>${formatPHP(o.total)}</strong> under <strong>${escapeHtml(o.customerName)}</strong> at the counter (Cash, GCash, or E-Wallet) so we can start preparing your order!`;
+      if (isTabletAcked) {
+        const ackTime = o.posReceivedAt
+          ? new Date(o.posReceivedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : "";
+        cardClass = "ready";
+        headline = "✅ Confirmed on Counter Tablet!";
+        message = `Our counter iPad received your order${ackTime ? ` at <strong>${escapeHtml(ackTime)}</strong>` : ""}! Please proceed to the counter and pay <strong>${formatPHP(o.total)}</strong> under <strong>${escapeHtml(o.customerName)}</strong> (Cash, GCash, or E-Wallet) to start prep.`;
+      } else if (posAckTimedOut) {
+        headline = "⚠️ Saved Online — Show Screen at Counter";
+        message = `Your order is saved in the cloud, but our counter tablet hasn't confirmed receipt yet (tablet screen may be asleep or Wi-Fi busy). <strong>Please show this Order Summary below to our cashier at the counter</strong> under <strong>${escapeHtml(o.customerName)}</strong>!`;
+      } else {
+        headline = "📡 Sent — Ringing Counter Tablet...";
+        message = `Saved online! Waiting a moment for our counter iPad to confirm receipt of your order for <strong>${escapeHtml(o.customerName)}</strong> (<strong>${formatPHP(o.total)}</strong>)...`;
+      }
     } else if (st === "preparing") {
       headline = "☕ Preparing Your Order";
       message = "Payment verified! Our baristas and kitchen are preparing your food & drinks now.";
@@ -931,9 +1025,12 @@
       message = escapeHtml(o.declineReason || "Please check with our staff at the counter.");
     }
 
-    const s1Done = st !== "declined" && st !== "voided";
+    const s1Done = st !== "declined" && st !== "voided" && isTabletAcked;
     const s2Done = st === "preparing" || st === "ready" || st === "completed";
     const s3Done = st === "ready" || st === "completed";
+    const step1Label = st === "declined" || st === "voided"
+      ? "1. Cancelled"
+      : (isTabletAcked ? "✓ 1. On Tablet" : (posAckTimedOut ? "1. Show Cashier" : "1. Ringing..."));
 
     const itemsHtml = (o.items || []).map((it) => {
       const qty = Math.max(1, Number(it.qty) || 1);
@@ -956,13 +1053,13 @@
     }).join("");
 
     document.getElementById("trackerBody").innerHTML = `
-      <div class="step-card ${escapeHtml(st)}">
+      <div class="step-card ${escapeHtml(cardClass)}">
         <div style="font-size:19px;font-weight:900;margin-bottom:6px;">${headline}</div>
         <div style="font-size:13.5px;line-height:1.45;">${message}</div>
       </div>
 
       <div class="progress-dots">
-        <div class="p-step ${s1Done ? "done" : ""}">1. Sent</div>
+        <div class="p-step ${s1Done ? "done ready-step" : ""}">${escapeHtml(step1Label)}</div>
         <div class="p-step ${s2Done ? "done" : ""}">2. Preparing</div>
         <div class="p-step ${s3Done ? "done ready-step" : ""}">3. Ready!</div>
       </div>
@@ -986,23 +1083,27 @@
   qrSearchInput.addEventListener("input", (e) => {
     query = e.target.value;
     qrSearchClearBtn.style.display = query ? "inline-flex" : "none";
-    if (query.trim() && activeCat !== "all") {
-      activeCat = "all";
-      renderCategoryBar();
-      const barEl = document.getElementById("qrCatBar");
-      if (barEl) barEl.scrollLeft = 0;
-    }
-    renderMenu();
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      if (query.trim() && activeCat !== "all") {
+        activeCat = "all";
+        const barEl = document.getElementById("qrCatBar");
+        if (barEl) barEl.scrollLeft = 0;
+      }
+      scheduleMenuRefresh(true);
+    }, 75);
   });
   qrSearchClearBtn.addEventListener("click", () => {
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     qrSearchInput.value = "";
     query = "";
     qrSearchClearBtn.style.display = "none";
-    renderMenu();
+    scheduleMenuRefresh(true);
     qrSearchInput.focus();
   });
 
   document.getElementById("wishBar").addEventListener("click", () => {
+    renderCartItems();
     document.getElementById("wishSheet").classList.add("open");
   });
   document.getElementById("closeWishSheet").addEventListener("click", () => {
@@ -1065,6 +1166,9 @@
       renderCategoryBar();
       renderMenu();
     });
+  }
+  if (window.applyTambayanCustomCategories && storeConfig.customCategories) {
+    window.applyTambayanCustomCategories(storeConfig.customCategories);
   }
   renderCategoryBar();
   renderMenu();

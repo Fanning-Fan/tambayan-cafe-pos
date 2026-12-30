@@ -69,6 +69,18 @@
       </div>
     </header>
 
+    <!-- GLOBAL STAFF PIN LOCKED / QR DISCONNECTED WARNING BANNER (Prevents running a shift without Cloud/QR active) -->
+    <div class="incoming-qr-banner" id="staffSyncWarningBanner" style="display:none;background:linear-gradient(90deg,#92400e 0%,#b45309 100%);">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:19px;">🔒</span>
+        <div>
+          <strong>Live QR Phone Orders &amp; Cloud Sync Paused on This Tablet</strong>
+          <span style="font-size:12.5px;opacity:0.94;margin-left:6px;">Unlock with your Staff PIN once so phone QR orders ring here immediately.</span>
+        </div>
+      </div>
+      <button class="incoming-banner-btn" id="unlockFromBannerBtn">🔓 Unlock Now &rarr;</button>
+    </div>
+
     <!-- GLOBAL INCOMING QR ORDER ALERT BANNER (Shows across any tab when a phone order arrives) -->
     <div class="incoming-qr-banner" id="incomingQrBanner" style="display:none;">
       <div style="display:flex;align-items:center;gap:10px;">

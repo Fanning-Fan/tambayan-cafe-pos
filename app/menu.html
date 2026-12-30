@@ -6,6 +6,8 @@
   <title>Tambayan Cafe — Digital Menu &amp; Ordering</title>
   <meta name="theme-color" content="#2C1A12" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
   <style>
     :root {
       --espresso: #2c1a12;
@@ -121,10 +123,9 @@
       position: sticky;
       top: 0;
       z-index: 20;
-      background: rgba(250, 246, 240, 0.96);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
+      background: #faf6f0;
       border-bottom: 1px solid var(--border);
+      box-shadow: 0 2px 8px rgba(44, 26, 18, 0.05);
       padding: 10px 14px;
     }
     .search-wrap {
@@ -205,6 +206,14 @@
     }
     .cat-section {
       margin-bottom: 24px;
+      content-visibility: auto;
+      contain-intrinsic-size: 0 280px;
+    }
+    .add-wish-btn.just-added {
+      background: var(--green) !important;
+      border-color: var(--green) !important;
+      color: #fff !important;
+      transform: scale(1.08);
     }
     .cat-heading {
       display: flex;
@@ -829,7 +838,6 @@
   </div>
 
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script src="cloud-sync.js"></script>
