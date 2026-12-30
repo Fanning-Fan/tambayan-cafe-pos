@@ -123,7 +123,10 @@
             <strong id="editingStripTitle">📲 Reviewing Order</strong>
             <div style="font-size:11.5px;" id="editingQrLabel">Adjust items/discount or tap Save</div>
           </div>
-          <button type="button" class="cancel-qr-edit-btn" id="cancelQrEditBtn">Cancel</button>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="cancel-qr-edit-btn" id="removeEditingOrderBtn" style="background:#fdecea;color:var(--red);border:1px solid #f1c2be;" title="Remove / cancel this order and notify customer's phone">🗑 Remove</button>
+            <button type="button" class="cancel-qr-edit-btn" id="cancelQrEditBtn">Close</button>
+          </div>
         </div>
 
         <div class="ticket-header">
@@ -695,6 +698,39 @@
         <button type="button" class="btn-secondary" id="clearCustomerNoteBtn" style="color:var(--red);border-color:#f1c2be;display:none;">Clear</button>
         <button type="button" class="btn-secondary" id="cancelCustomerNoteBtn">Cancel</button>
         <button type="button" class="btn-primary" id="saveCustomerNoteBtn">💾 Save Note</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- REMOVE / CANCEL / VOID ORDER MODAL (Syncs live to Customer's QR Phone & Google Sheets) -->
+  <div class="modal-backdrop" id="cancelOrderModal">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="modal-head">
+        <h3 id="cancelOrderModalTitle">✕ Remove / Cancel Order</h3>
+        <button class="modal-close" id="closeCancelOrderModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div id="cancelOrderSummaryBox" style="background:var(--cream);border:1.5px solid var(--border);border-radius:12px;padding:11px 13px;font-size:13.5px;"></div>
+        <div id="cancelOrderQrHint" style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
+          📲 <strong>Customer Phone Notification:</strong> Their phone screen will immediately update to show this order was removed with your reason below.
+        </div>
+        <div>
+          <div style="font-size:11.5px;font-weight:800;color:var(--text-muted);margin-bottom:6px;">Quick reason (1-tap):</div>
+          <div class="cust-note-chips" id="cancelReasonChips">
+            <button type="button" class="cust-note-chip" data-creason="Cancelled at counter">Cancelled at counter</button>
+            <button type="button" class="cust-note-chip" data-creason="Item currently sold out — please pick another item">Item sold out</button>
+            <button type="button" class="cust-note-chip" data-creason="Customer changed order">Customer changed order</button>
+            <button type="button" class="cust-note-chip" data-creason="Duplicate order">Duplicate order</button>
+          </div>
+        </div>
+        <div>
+          <label class="mod-group-title" for="cancelReasonInput" style="display:block;">Reason / Message (Shown to Customer if QR Order)</label>
+          <input type="text" id="cancelReasonInput" class="customer-input" style="width:100%;" maxlength="120" placeholder="e.g. Cancelled at counter — please check with staff" />
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary" id="abortCancelOrderBtn">Keep Order</button>
+        <button type="button" class="btn-primary" id="confirmCancelOrderBtn" style="background:var(--red);border-color:var(--red);">✕ Remove Order</button>
       </div>
     </div>
   </div>

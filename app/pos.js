@@ -1929,23 +1929,28 @@
     document.getElementById("grandTotalLabel").textContent = formatPHP(grandTotal);
 
     const chargeBtn = document.getElementById("chargeBtn");
-    chargeBtn.disabled = cart.length === 0;
-    if (cart.length === 0) {
-      chargeBtn.textContent = "Charge ₱0";
-    } else if (editingQrOrder && isAlreadyPaidOrder(editingQrOrder)) {
-      const prevPaid = Number(editingQrOrder.total) || 0;
-      const diff = grandTotal - prevPaid;
-      if (Math.abs(diff) < 0.005) {
-        chargeBtn.textContent = `✅ Save Changes (${formatPHP(grandTotal)})`;
-      } else if (diff > 0) {
-        chargeBtn.textContent = `Update & Collect +${formatPHP(diff)}`;
-      } else {
-        chargeBtn.textContent = `Update & Refund ${formatPHP(Math.abs(diff))}`;
-      }
-    } else if (editingQrOrder) {
-      chargeBtn.textContent = `Verify & Charge ${formatPHP(grandTotal)}`;
+    if (cart.length === 0 && editingQrOrder) {
+      chargeBtn.disabled = false;
+      chargeBtn.textContent = "🗑 Remove / Cancel This Order";
     } else {
-      chargeBtn.textContent = `Charge ${formatPHP(grandTotal)}`;
+      chargeBtn.disabled = cart.length === 0;
+      if (cart.length === 0) {
+        chargeBtn.textContent = "Charge ₱0";
+      } else if (editingQrOrder && isAlreadyPaidOrder(editingQrOrder)) {
+        const prevPaid = Number(editingQrOrder.total) || 0;
+        const diff = grandTotal - prevPaid;
+        if (Math.abs(diff) < 0.005) {
+          chargeBtn.textContent = `✅ Save Changes (${formatPHP(grandTotal)})`;
+        } else if (diff > 0) {
+          chargeBtn.textContent = `Update & Collect +${formatPHP(diff)}`;
+        } else {
+          chargeBtn.textContent = `Update & Refund ${formatPHP(Math.abs(diff))}`;
+        }
+      } else if (editingQrOrder) {
+        chargeBtn.textContent = `Verify & Charge ${formatPHP(grandTotal)}`;
+      } else {
+        chargeBtn.textContent = `Charge ${formatPHP(grandTotal)}`;
+      }
     }
   }
 
@@ -1953,6 +1958,12 @@
   document.getElementById("regBoxPlus").addEventListener("click", () => setTakeoutBoxes(takeoutBoxes + 1));
   document.getElementById("chkBoxMinus").addEventListener("click", () => setTakeoutBoxes(takeoutBoxes - 1));
   document.getElementById("chkBoxPlus").addEventListener("click", () => setTakeoutBoxes(takeoutBoxes + 1));
+
+  document.getElementById("removeEditingOrderBtn").addEventListener("click", () => {
+    if (editingQrOrder) {
+      openCancelOrderModal(editingQrOrder.id);
+    }
+  });
 
   document.getElementById("cancelQrEditBtn").addEventListener("click", () => {
     editingQrOrder = null;
@@ -2181,7 +2192,13 @@
     }, 80);
   }
 
-  document.getElementById("chargeBtn").addEventListener("click", () => openCheckoutModal("Cash"));
+  document.getElementById("chargeBtn").addEventListener("click", () => {
+    if (cart.length === 0 && editingQrOrder) {
+      openCancelOrderModal(editingQrOrder.id);
+      return;
+    }
+    openCheckoutModal("Cash");
+  });
 
   function selectPayMethod(method) {
     selectedPayMethod = method;
@@ -2316,9 +2333,11 @@
         changeDue: change,
         status: nextStatus,
         verifiedAt: editingQrOrder.verifiedAt || new Date().toISOString(),
+        editedByPosAt: paidEdit || editingQrOrder.source === "qr" ? new Date().toISOString() : undefined,
         updatedAt: new Date().toISOString(),
         dateStr: editingQrOrder.dateStr || localDateStr(new Date())
       });
+      if (updated.editedByPosAt === undefined) delete updated.editedByPosAt;
       const idx = orders.findIndex((x) => x.id === updated.id);
       if (idx >= 0) orders[idx] = updated;
       else orders.unshift(updated);
@@ -2662,18 +2681,7 @@
 
       incGrid.querySelectorAll("button[data-qrdecline]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const ord = orders.find((x) => x.id === btn.dataset.qrdecline);
-          if (!ord) return;
-          const reason = prompt(
-            `Decline QR order from ${ord.customerName}? Enter short message shown on their phone:`,
-            "Please check with staff at the counter"
-          );
-          if (reason === null) return;
-          ord.status = "declined";
-          ord.declineReason = reason.trim() || "Order cancelled — please see staff at the counter.";
-          saveOrders();
-          if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
-          renderOrders();
+          openCancelOrderModal(btn.dataset.qrdecline);
         });
       });
 
@@ -2782,19 +2790,26 @@
               <button class="btn-status btn-ready" data-oid="${o.id}" data-next="ready">🔔 Mark Ready</button>
               <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✓ All Served</button>
             </div>
-            <button class="btn-secondary" style="width:100%;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
+              <button class="btn-secondary" style="min-height:38px;padding:6px 11px;font-size:12.5px;color:var(--red);border-color:#f1c2be;" data-cancelord="${o.id}" title="Remove / Void order">✕ Remove</button>
+            </div>
           </div>`;
       } else if (o.status === "ready") {
         actionButtons = `
           <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
             <button class="btn-status btn-complete" style="width:100%;" data-oid="${o.id}" data-next="completed">✅ Complete / All Served</button>
-            <button class="btn-secondary" style="width:100%;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
+              <button class="btn-secondary" style="min-height:38px;padding:6px 11px;font-size:12.5px;color:var(--red);border-color:#f1c2be;" data-cancelord="${o.id}" title="Remove / Void order">✕ Remove</button>
+            </div>
           </div>`;
       } else {
         actionButtons = `
           <div style="display:flex;gap:6px;width:100%;">
             <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-oid="${o.id}" data-next="preparing">↩ Reopen</button>
-            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
+            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit</button>
+            <button class="btn-secondary" style="min-height:38px;padding:6px 10px;font-size:12.5px;color:var(--red);border-color:#f1c2be;" data-cancelord="${o.id}" title="Remove / Void order">✕ Void</button>
           </div>`;
       }
 
@@ -2892,6 +2907,10 @@
         switchToTab("register");
       });
     });
+
+    grid.querySelectorAll("button[data-cancelord]").forEach((btn) => {
+      btn.addEventListener("click", () => openCancelOrderModal(btn.dataset.cancelord));
+    });
   }
 
   // Sales & Reports View (Counts only verified/active/completed orders, never unverified pending or declined/voided)
@@ -2983,18 +3002,111 @@
 
     document.querySelectorAll("button[data-void]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const ord = orders.find((x) => x.id === btn.dataset.void);
-        if (!ord) return;
-        if (confirm(`Void order #${ord.orderNumber || ""} for ${ord.customerName} (${formatPHP(ord.total)})?`)) {
-          ord.status = "voided";
-          ord.updatedAt = new Date().toISOString();
-          saveOrders();
-          if (Cloud.isConfigured && staffUser) Cloud.upsertOrder(ord).catch(() => {});
-          renderSales();
-        }
+        openCancelOrderModal(btn.dataset.void);
       });
     });
   }
+
+  // Unified Remove / Cancel / Void Order Modal (Syncs immediately to Customer Phone & Google Sheets)
+  let pendingCancelOrderId = "";
+
+  function openCancelOrderModal(orderId) {
+    const ord = orders.find((x) => x.id === orderId);
+    if (!ord) return;
+    pendingCancelOrderId = ord.id;
+
+    const isUnpaidPending = ord.status === "pending_verification";
+    const numLabel = ord.orderNumber ? `#${ord.orderNumber}` : "Unpaid QR";
+    const itemsPreview = (ord.items || []).map((i) => `${i.qty}x ${i.name}`).join(", ");
+
+    document.getElementById("cancelOrderModalTitle").textContent = isUnpaidPending
+      ? "✕ Remove Incoming QR Order"
+      : `✕ Cancel / Void Order ${numLabel}`;
+
+    document.getElementById("cancelOrderSummaryBox").innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>${ord.source === "qr" ? "📲 " : ""}${escapeHtml(ord.customerName)} (${escapeHtml(numLabel)})</strong>
+        <strong style="color:var(--red);">${formatPHP(ord.total)}</strong>
+      </div>
+      <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${escapeHtml(itemsPreview)}</div>
+    `;
+
+    const qrHint = document.getElementById("cancelOrderQrHint");
+    if (ord.source === "qr") {
+      qrHint.style.display = "block";
+      qrHint.innerHTML = Cloud.isConfigured && !staffUser
+        ? `⚠️ <strong style="color:var(--red);">Staff PIN is currently locked!</strong> Unlock Staff PIN first so the customer's phone receives this cancellation.`
+        : `📲 <strong>Customer Phone Notification:</strong> Their phone screen will immediately turn red and show this order was removed with your reason below.`;
+    } else {
+      qrHint.style.display = "none";
+    }
+
+    const inp = document.getElementById("cancelReasonInput");
+    inp.value = ord.declineReason || "Cancelled at counter";
+    document.getElementById("confirmCancelOrderBtn").textContent = isUnpaidPending
+      ? "✕ Remove QR Order"
+      : "✕ Confirm Void / Remove";
+    document.getElementById("cancelOrderModal").classList.add("open");
+  }
+
+  function closeCancelOrderModalFn() {
+    document.getElementById("cancelOrderModal").classList.remove("open");
+    pendingCancelOrderId = "";
+  }
+
+  document.getElementById("closeCancelOrderModal").addEventListener("click", closeCancelOrderModalFn);
+  document.getElementById("abortCancelOrderBtn").addEventListener("click", closeCancelOrderModalFn);
+
+  document.querySelectorAll("#cancelReasonChips button[data-creason]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      document.getElementById("cancelReasonInput").value = chip.dataset.creason;
+    });
+  });
+
+  document.getElementById("confirmCancelOrderBtn").addEventListener("click", async () => {
+    const ord = orders.find((x) => x.id === pendingCancelOrderId);
+    if (!ord) {
+      closeCancelOrderModalFn();
+      return;
+    }
+
+    const btn = document.getElementById("confirmCancelOrderBtn");
+    const reasonText = document.getElementById("cancelReasonInput").value.trim() || "Cancelled at counter — please check with staff.";
+    const nowIso = new Date().toISOString();
+
+    // Unpaid incoming QR orders become "declined" (ignored in Sales ledger); paid/active orders become "voided" (tracked in Sales/Sheets)
+    ord.status = ord.status === "pending_verification" ? "declined" : "voided";
+    ord.declineReason = reasonText;
+    ord.cancelledAt = nowIso;
+    ord.updatedAt = nowIso;
+
+    // If this order was currently open in the Register editor, clear the Register editor cleanly too!
+    if (editingQrOrder && editingQrOrder.id === ord.id) {
+      editingQrOrder = null;
+      cart = [];
+      takeoutBoxes = 0;
+      takeoutBoxesManual = false;
+      document.getElementById("customerNameInput").value = "";
+      document.getElementById("discountSelect").value = "none";
+      document.getElementById("customDiscountRow").style.display = "none";
+      renderCart();
+    }
+
+    saveOrders();
+    renderOrders();
+    renderSales();
+
+    if (Cloud.isConfigured && staffUser && navigator.onLine) {
+      btn.disabled = true;
+      btn.textContent = "📡 Notifying...";
+      try {
+        await Cloud.upsertOrder(ord);
+      } catch (e) {}
+      btn.disabled = false;
+    }
+
+    closeCancelOrderModalFn();
+  });
 
   document.getElementById("exportCsvBtn").addEventListener("click", () => {
     const valid = orders.filter((o) => o.status !== "pending_verification");

@@ -55,7 +55,11 @@
       unlockAudio();
       if (!audioCtx) return;
       const now = audioCtx.currentTime;
-      const notes = type === "ready" ? [587.33, 880] : [659.25, 880, 1046.5];
+      const notes = type === "ready"
+        ? [587.33, 880]
+        : type === "cancelled"
+        ? [523.25, 349.23]
+        : [659.25, 880, 1046.5];
       notes.forEach((freq, idx) => {
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();

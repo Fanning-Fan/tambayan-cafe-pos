@@ -119,6 +119,10 @@
       border-color: var(--green);
       background: var(--green-bg);
     }
+    .active-tracker-inner.cancelled {
+      border-color: var(--red);
+      background: var(--red-bg);
+    }
     .sticky-controls {
       position: sticky;
       top: 0;
@@ -831,7 +835,9 @@
         <button class="sheet-close" id="closeTrackerSheet" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
       </div>
       <div class="sheet-body" id="trackerBody"></div>
-      <div class="sheet-foot">
+      <div class="sheet-foot" id="trackerFooter" style="display:flex;flex-direction:column;gap:8px;">
+        <button class="btn-main" id="restoreCancelledCartBtn" style="display:none;background:var(--caramel);">🔄 Put Items Back in Cart to Edit</button>
+        <button class="btn-outline" id="dismissCancelledOrderBtn" style="display:none;width:100%;justify-content:center;padding:12px 16px;font-size:14.5px;border-color:var(--red);color:var(--red);">✓ Dismiss Cancelled Order</button>
         <button class="btn-main" id="orderAnotherRoundBtn" style="background:var(--espresso);">➕ Order Another Round</button>
       </div>
     </div>

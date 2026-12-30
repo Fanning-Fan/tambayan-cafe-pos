@@ -51,6 +51,7 @@
   let trackedOrderData = null;
   let unsubTracked = null;
   let lastNotifiedReadyId = "";
+  let lastNotifiedCancelledKey = "";
   let lastAckedOrderId = "";
   let posAckWaitTimer = null;
   let posAckTimedOut = false;
@@ -914,9 +915,30 @@
     }, 8000);
 
     unsubTracked = Cloud.listenSingleOrder(orderId, (ord) => {
-      if (!ord) return;
-      if (ord.posReceivedAt && lastAckedOrderId !== ord.id) {
-        lastAckedOrderId = ord.id;
+      // If document was hard-deleted on the server after existing, reflect removal immediately instead of freezing!
+      if (!ord) {
+        if (trackedOrderData && trackedOrderData.id === orderId) {
+          trackedOrderData = Object.assign({}, trackedOrderData, {
+            status: "declined",
+            declineReason: "This order was removed at the counter. Please check with our staff or submit a new order.",
+            cancelledAt: new Date().toISOString()
+          });
+        } else {
+          // Stale order ID from an old cleared database — clean up local pointer
+          localStorage.removeItem(STORAGE_KEYS.ACTIVE_ORDER);
+          trackedOrderId = "";
+          trackedOrderData = null;
+          renderPinnedTracker();
+          document.getElementById("trackerSheet").classList.remove("open");
+          return;
+        }
+      } else {
+        trackedOrderData = ord;
+      }
+
+      const activeOrd = trackedOrderData;
+      if (activeOrd.posReceivedAt && lastAckedOrderId !== activeOrd.id) {
+        lastAckedOrderId = activeOrd.id;
         posAckTimedOut = false;
         if (posAckWaitTimer) {
           clearTimeout(posAckWaitTimer);
@@ -924,16 +946,29 @@
         }
         if (navigator.vibrate) navigator.vibrate(70);
       }
-      if (ord.status !== "pending_verification" && posAckWaitTimer) {
+      if (activeOrd.status !== "pending_verification" && posAckWaitTimer) {
         clearTimeout(posAckWaitTimer);
         posAckWaitTimer = null;
       }
-      if (ord.status === "ready" && lastNotifiedReadyId !== ord.id) {
-        lastNotifiedReadyId = ord.id;
+      if (activeOrd.status === "ready" && lastNotifiedReadyId !== activeOrd.id) {
+        lastNotifiedReadyId = activeOrd.id;
         Cloud.playChime("ready");
         if (navigator.vibrate) navigator.vibrate([180, 100, 220]);
       }
-      trackedOrderData = ord;
+
+      // Immediately alert customer & surface tracker sheet when counter removes/declines/voids their order!
+      const isRemovedStatus = activeOrd.status === "declined" || activeOrd.status === "voided";
+      const cancelKey = `${activeOrd.id}:${activeOrd.status}:${activeOrd.declineReason || ""}`;
+      if (isRemovedStatus && lastNotifiedCancelledKey !== cancelKey) {
+        const hadPriorNonRemovedView = lastNotifiedCancelledKey !== "" || openModalImmediately || document.visibilityState === "visible";
+        lastNotifiedCancelledKey = cancelKey;
+        Cloud.playChime("cancelled");
+        if (navigator.vibrate) navigator.vibrate([140, 80, 140]);
+        if (hadPriorNonRemovedView) {
+          document.getElementById("trackerSheet").classList.add("open");
+        }
+      }
+
       renderPinnedTracker();
       renderTrackerModal();
     });
@@ -948,8 +983,10 @@
     }
     wrap.style.display = "block";
     const st = trackedOrderData.status;
+    const isRemoved = st === "declined" || st === "voided";
     const isTabletAcked = Boolean(trackedOrderData.posReceivedAt) || st === "preparing" || st === "ready" || st === "completed";
-    inner.classList.toggle("ready", st === "ready" || (st === "pending_verification" && isTabletAcked));
+    inner.classList.toggle("ready", !isRemoved && (st === "ready" || (st === "pending_verification" && isTabletAcked)));
+    inner.classList.toggle("cancelled", isRemoved);
 
     const titleEl = document.getElementById("pinnedTrackerTitle");
     const subEl = document.getElementById("pinnedTrackerSub");
@@ -968,7 +1005,9 @@
       }
     } else if (st === "preparing") {
       titleEl.textContent = `☕ ${numStr}Preparing Your Order!`;
-      subEl.textContent = "Payment confirmed • Tap to view details";
+      subEl.textContent = trackedOrderData.editedByPosAt
+        ? `Updated at counter (${formatPHP(trackedOrderData.total)}) • Tap to view`
+        : "Payment confirmed • Tap to view details";
     } else if (st === "ready") {
       titleEl.textContent = trackedOrderData.orderType === "Dine-In"
         ? `🔔 ${numStr}Your order is on its way to you!`
@@ -978,8 +1017,8 @@
       titleEl.textContent = `✅ ${numStr}Order Served — Enjoy!`;
       subEl.textContent = "Tap to view receipt or order another round";
     } else {
-      titleEl.textContent = `✕ Order Cancelled / Declined`;
-      subEl.textContent = trackedOrderData.declineReason || "Please check with staff at the counter";
+      titleEl.textContent = `✕ ${numStr}Order Removed at Counter`;
+      subEl.textContent = (trackedOrderData.declineReason || "Tap to view reason or re-order") + " • Tap for options";
     }
   }
 
@@ -987,9 +1026,18 @@
     if (!trackedOrderData) return;
     const o = trackedOrderData;
     const st = o.status;
+    const isRemoved = st === "declined" || st === "voided";
     const isTabletAcked = Boolean(o.posReceivedAt) || st === "preparing" || st === "ready" || st === "completed";
     const numStr = o.orderNumber ? `Order #${o.orderNumber} • ` : "";
     document.getElementById("trackerOrderMeta").textContent = `${numStr}${o.customerName} • ${o.orderType}`;
+
+    // Toggle cancelled action buttons vs normal footer button
+    const restoreBtn = document.getElementById("restoreCancelledCartBtn");
+    const dismissBtn = document.getElementById("dismissCancelledOrderBtn");
+    const anotherBtn = document.getElementById("orderAnotherRoundBtn");
+    if (restoreBtn) restoreBtn.style.display = isRemoved && Array.isArray(o.items) && o.items.length > 0 ? "block" : "none";
+    if (dismissBtn) dismissBtn.style.display = isRemoved ? "inline-flex" : "none";
+    if (anotherBtn) anotherBtn.style.display = isRemoved ? "none" : "block";
 
     let headline = "";
     let message = "";
@@ -1021,34 +1069,45 @@
       headline = "✅ Order Served";
       message = "Thank you for hanging out at Tambayan Cafe! Enjoy your order.";
     } else {
-      headline = "✕ Order Not Confirmed";
-      message = escapeHtml(o.declineReason || "Please check with our staff at the counter.");
+      cardClass = "declined";
+      const cancelTime = o.cancelledAt || o.updatedAt
+        ? new Date(o.cancelledAt || o.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : "";
+      headline = st === "voided" ? "✕ Order Cancelled / Voided at Counter" : "✕ Order Removed at Counter";
+      message = `<strong>Reason:</strong> ${escapeHtml(o.declineReason || "Removed at the counter — please check with our staff.")}${cancelTime ? `<div style="font-size:12px;opacity:0.85;margin-top:5px;">Updated at ${escapeHtml(cancelTime)} • You can put your items back in your cart below to edit &amp; resubmit.</div>` : ""}`;
     }
 
-    const s1Done = st !== "declined" && st !== "voided" && isTabletAcked;
+    const s1Done = !isRemoved && isTabletAcked;
     const s2Done = st === "preparing" || st === "ready" || st === "completed";
     const s3Done = st === "ready" || st === "completed";
-    const step1Label = st === "declined" || st === "voided"
-      ? "1. Cancelled"
+    const step1Label = isRemoved
+      ? "✕ Removed"
       : (isTabletAcked ? "✓ 1. On Tablet" : (posAckTimedOut ? "1. Show Cashier" : "1. Ringing..."));
+
+    const editedTag = !isRemoved && o.editedByPosAt
+      ? `<span style="display:inline-block;margin-left:6px;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;background:#eef6ff;color:#1e40af;">✏️ Updated by Counter</span>`
+      : "";
 
     const itemsHtml = (o.items || []).map((it) => {
       const qty = Math.max(1, Number(it.qty) || 1);
       const servedQty = typeof it.servedQty === "number"
         ? Math.max(0, Math.min(qty, Math.floor(it.servedQty)))
         : (it.served ? qty : 0);
-      const servedTag = servedQty >= qty
+      const servedTag = isRemoved
+        ? ""
+        : servedQty >= qty
         ? `<span style="display:inline-block;margin-left:6px;font-size:11px;font-weight:800;padding:1px 7px;border-radius:999px;background:var(--green-bg);color:var(--green);">✓ Served</span>`
         : servedQty > 0
         ? `<span style="display:inline-block;margin-left:6px;font-size:11px;font-weight:800;padding:1px 7px;border-radius:999px;background:var(--amber-bg);color:#854d0e;">${servedQty}/${qty} Served</span>`
         : "";
       const mods = [...(it.mods || []), it.note ? `Note: ${it.note}` : ""].filter(Boolean).join(" • ");
+      const strikeStyle = isRemoved ? "text-decoration:line-through;opacity:0.65;" : "";
       return `<div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--border);font-size:14px;">
-        <div>
+        <div style="${strikeStyle}">
           <strong>${qty}x ${escapeHtml(it.name)}</strong>${servedTag}
           ${mods ? `<div style="font-size:12px;color:var(--muted);">${escapeHtml(mods)}</div>` : ""}
         </div>
-        <span style="font-weight:700;">${formatPHP(it.unitPrice * qty)}</span>
+        <span style="font-weight:700;${strikeStyle}">${formatPHP(it.unitPrice * qty)}</span>
       </div>`;
     }).join("");
 
@@ -1059,19 +1118,19 @@
       </div>
 
       <div class="progress-dots">
-        <div class="p-step ${s1Done ? "done ready-step" : ""}">${escapeHtml(step1Label)}</div>
+        <div class="p-step ${s1Done ? "done ready-step" : ""}" style="${isRemoved ? "background:var(--red);color:#fff;" : ""}">${escapeHtml(step1Label)}</div>
         <div class="p-step ${s2Done ? "done" : ""}">2. Preparing</div>
         <div class="p-step ${s3Done ? "done ready-step" : ""}">3. Ready!</div>
       </div>
 
       <div style="background:var(--cream);border:1px solid var(--border);border-radius:12px;padding:12px 14px;">
-        <div style="font-weight:800;font-size:13px;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Order Summary</div>
+        <div style="font-weight:800;font-size:13px;color:var(--muted);text-transform:uppercase;margin-bottom:6px;">Order Summary${editedTag}</div>
         ${itemsHtml}
         ${o.takeoutFee > 0 ? `<div style="display:flex;justify-content:space-between;padding-top:8px;font-size:13px;color:var(--caramel-dark);font-weight:700;"><span>📦 Takeout Boxes (${o.takeoutBoxes || Math.round(o.takeoutFee / 10)} × ₱10)</span><span>+${formatPHP(o.takeoutFee)}</span></div>` : ""}
         ${o.discount > 0 ? `<div style="display:flex;justify-content:space-between;padding-top:8px;font-size:13px;color:var(--green);"><span>Discount</span><span>-${formatPHP(o.discount)}</span></div>` : ""}
-        <div style="display:flex;justify-content:space-between;padding-top:10px;font-size:17px;font-weight:900;color:var(--espresso);">
-          <span>Total (${escapeHtml(o.paymentMethod)})</span>
-          <span>${formatPHP(o.total)}</span>
+        <div style="display:flex;justify-content:space-between;padding-top:10px;font-size:17px;font-weight:900;color:${isRemoved ? "var(--red)" : "var(--espresso)"};">
+          <span>${isRemoved ? "Cancelled Order" : `Total (${escapeHtml(o.paymentMethod)})`}</span>
+          <span style="${isRemoved ? "text-decoration:line-through;" : ""}">${formatPHP(o.total)}</span>
         </div>
       </div>
     `;
@@ -1125,6 +1184,58 @@
   document.getElementById("closeTrackerSheet").addEventListener("click", () => {
     document.getElementById("trackerSheet").classList.remove("open");
   });
+  function clearTrackedCancelledOrder() {
+    if (unsubTracked) {
+      unsubTracked();
+      unsubTracked = null;
+    }
+    if (posAckWaitTimer) {
+      clearTimeout(posAckWaitTimer);
+      posAckWaitTimer = null;
+    }
+    localStorage.removeItem(STORAGE_KEYS.ACTIVE_ORDER);
+    trackedOrderId = "";
+    trackedOrderData = null;
+    renderPinnedTracker();
+    document.getElementById("trackerSheet").classList.remove("open");
+  }
+
+  document.getElementById("dismissCancelledOrderBtn").addEventListener("click", () => {
+    clearTrackedCancelledOrder();
+  });
+
+  document.getElementById("restoreCancelledCartBtn").addEventListener("click", () => {
+    if (trackedOrderData && Array.isArray(trackedOrderData.items)) {
+      trackedOrderData.items.forEach((it) => {
+        const mods = Array.isArray(it.mods) ? it.mods : [];
+        const note = it.note || "";
+        const qty = Math.max(1, Number(it.qty) || 1);
+        const unitPrice = Number(it.unitPrice) || 0;
+        const sig = `${it.itemId || it.name}::${mods.join("|")}::${note}`;
+        const existing = cart.find((c) => c.sig === sig);
+        if (existing) {
+          existing.qty += qty;
+        } else {
+          cart.push({
+            sig,
+            itemId: it.itemId || "",
+            category: it.category || "",
+            name: it.name,
+            unitPrice,
+            mods,
+            note,
+            qty
+          });
+        }
+      });
+      saveCart();
+      updateCartBar();
+    }
+    clearTrackedCancelledOrder();
+    renderCartItems();
+    document.getElementById("wishSheet").classList.add("open");
+  });
+
   document.getElementById("orderAnotherRoundBtn").addEventListener("click", () => {
     document.getElementById("trackerSheet").classList.remove("open");
   });
