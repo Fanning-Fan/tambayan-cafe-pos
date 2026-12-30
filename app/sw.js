@@ -1,4 +1,4 @@
-const CACHE_NAME = "tambayan-pos-v30";
+const CACHE_NAME = "tambayan-pos-v31";
 const ASSETS = [
   "./",
   "./index.html",
@@ -62,7 +62,8 @@ self.addEventListener("fetch", (event) => {
         }
       }, 2500);
 
-      fetch(event.request)
+      const netReq = isSameOrigin ? new Request(event.request, { cache: "no-cache" }) : event.request;
+      fetch(netReq)
         .then((networkRes) => {
           clearTimeout(timer);
           if (networkRes && networkRes.status === 200) {

@@ -2,7 +2,7 @@
 // Works offline across both POS (index.html) and Customer QR Menu (menu.html)
 
 // Bump alongside CACHE_NAME in sw.js whenever deploying a new build
-window.TAMBAYAN_APP_VERSION = "v1.28";
+window.TAMBAYAN_APP_VERSION = "v1.31";
 
 window.TAMBAYAN_MODIFIER_GROUPS = {
   temp: {
@@ -280,25 +280,119 @@ window.TAMBAYAN_DEFAULT_MENU = [
 window.TAMBAYAN_TAKEOUT_BOX_FEE = 10;
 window.TAMBAYAN_FOOD_CATEGORIES = ["wings", "silogs-meals", "bites-snacks"];
 
-// Built-in categories are fixed; staff-created categories are stored in config/store.customCategories
-// as [{ id, name, icon, isFood }] and merged in at runtime (POS + QR menu).
+// Normalize any modifier group (built-in ID object or custom per-item group) into a uniform shape
+window.normalizeTambayanModGroup = function (grp, fallbackIdx) {
+  if (!grp || !Array.isArray(grp.options)) return null;
+  const opts = grp.options
+    .filter((o) => o && String(o.name || "").trim() !== "")
+    .map((o) => ({
+      name: String(o.name).trim(),
+      price: Number(o.price) || 0
+    }));
+  if (opts.length === 0) return null;
+  const type = grp.type === "multi" ? "multi" : "single";
+  const required = grp.required !== undefined
+    ? Boolean(grp.required)
+    : (type === "single" ? true : (Number(grp.min) || 0) > 0);
+  const min = type === "single"
+    ? (required ? 1 : 0)
+    : Math.max(0, Math.min(opts.length, Number(grp.min) || (required ? 1 : 0)));
+  const rawMax = Number(grp.max);
+  const max = type === "single"
+    ? 1
+    : (rawMax > 0 ? Math.max(min || 1, rawMax) : 0);
+  const defName = String(grp.defaultOption || "").trim();
+  const hasDef = defName && opts.some((o) => o.name === defName);
+  const defaultOption = type === "single"
+    ? (hasDef ? defName : (required ? opts[0].name : ""))
+    : "";
+  return {
+    id: String(grp.id || ("cgrp_" + (fallbackIdx || 1))),
+    label: String(grp.label || "Choose Option").trim() || "Choose Option",
+    type,
+    required,
+    min,
+    max,
+    defaultOption,
+    options: opts
+  };
+};
+
+window.getTambayanItemModifiers = function (item) {
+  if (!item) return [];
+  if (Array.isArray(item.customModifiers)) {
+    return item.customModifiers
+      .map((g, idx) => window.normalizeTambayanModGroup(g, idx + 1))
+      .filter(Boolean);
+  }
+  const map = window.TAMBAYAN_MODIFIER_GROUPS || {};
+  return (Array.isArray(item.modifiers) ? item.modifiers : [])
+    .map((gId, idx) => window.normalizeTambayanModGroup(map[gId], idx + 1))
+    .filter(Boolean);
+};
+
+// Built-in categories can also be renamed/customized/deleted via config/store.customCategories
 window.TAMBAYAN_BUILTIN_CATEGORIES = window.TAMBAYAN_CATEGORIES.slice();
 window.TAMBAYAN_BUILTIN_FOOD_CATEGORIES = window.TAMBAYAN_FOOD_CATEGORIES.slice();
 
 window.applyTambayanCustomCategories = function (customList) {
+  const entries = Array.isArray(customList) ? customList : [];
+  const byId = {};
+  entries.forEach((c) => {
+    if (c && c.id) byId[String(c.id)] = c;
+  });
+
+  const mergedBuiltins = [];
+  window.TAMBAYAN_BUILTIN_CATEGORIES.forEach((b) => {
+    if (b.id === "all") {
+      mergedBuiltins.push(b);
+      return;
+    }
+    const defaultIsFood = window.TAMBAYAN_BUILTIN_FOOD_CATEGORIES.indexOf(b.id) !== -1;
+    const ov = byId[b.id];
+    if (ov && ov.deleted) return;
+    if (ov) {
+      mergedBuiltins.push({
+        id: b.id,
+        name: String(ov.name || b.name),
+        icon: ov.icon !== undefined ? (ov.icon || "🍽️") : b.icon,
+        isFood: ov.isFood !== undefined ? Boolean(ov.isFood) : defaultIsFood,
+        builtin: true,
+        customized: true
+      });
+    } else {
+      mergedBuiltins.push({
+        id: b.id,
+        name: b.name,
+        icon: b.icon,
+        isFood: defaultIsFood,
+        builtin: true
+      });
+    }
+  });
+
   const builtinIds = window.TAMBAYAN_BUILTIN_CATEGORIES.map((c) => c.id);
   const seen = {};
-  const customs = (Array.isArray(customList) ? customList : []).filter((c) => {
-    if (!c || !c.id || !c.name || builtinIds.indexOf(c.id) !== -1 || seen[c.id]) return false;
-    seen[c.id] = true;
-    return true;
-  }).map((c) => ({ id: String(c.id), name: String(c.name), icon: c.icon || "🍽️", isFood: !!c.isFood, custom: true }));
+  const customs = entries
+    .filter((c) => {
+      if (!c || !c.id || !c.name || c.deleted || builtinIds.indexOf(String(c.id)) !== -1 || seen[c.id]) return false;
+      seen[c.id] = true;
+      return true;
+    })
+    .map((c) => ({
+      id: String(c.id),
+      name: String(c.name),
+      icon: c.icon || "🍽️",
+      isFood: Boolean(c.isFood),
+      custom: true
+    }));
 
-  window.TAMBAYAN_CATEGORIES = window.TAMBAYAN_BUILTIN_CATEGORIES.concat(customs);
-  window.TAMBAYAN_FOOD_CATEGORIES = window.TAMBAYAN_BUILTIN_FOOD_CATEGORIES.concat(
-    customs.filter((c) => c.isFood).map((c) => c.id)
-  );
+  window.TAMBAYAN_CATEGORIES = mergedBuiltins.concat(customs);
+  window.TAMBAYAN_FOOD_CATEGORIES = window.TAMBAYAN_CATEGORIES
+    .filter((c) => c.id !== "all" && c.isFood)
+    .map((c) => c.id);
 };
+window.applyTambayanCustomCategories([]);
 
 window.itemNeedsTakeoutBox = function (entry, catalog) {
   if (!entry) return false;
@@ -588,9 +682,9 @@ window.computeTambayanBestSellers = function (menuItems, opts) {
       const extraNorm = [badgeNorm, isBest ? "best seller bestseller top popular favorite" : ""].filter(Boolean).join(" ");
 
       const modTexts = [];
-      (item.modifiers || []).forEach((gId) => {
-        const grp = modGroups[gId];
+      window.getTambayanItemModifiers(item).forEach((grp) => {
         if (!grp || !Array.isArray(grp.options)) return;
+        if (grp.label) modTexts.push(normText(grp.label));
         grp.options.forEach((o) => {
           if (o && o.name) modTexts.push(normText(o.name));
         });

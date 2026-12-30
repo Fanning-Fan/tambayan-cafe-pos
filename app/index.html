@@ -387,8 +387,11 @@
           </div>
         </div>
 
-        <div style="margin-bottom:12px;">
-          <input type="text" id="menuMgrSearch" class="customer-input" placeholder="Filter items to edit or mark Sold Out..." style="width:100%;max-width:420px;" />
+        <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input type="text" id="menuMgrSearch" class="customer-input" placeholder="Search items, flavors, or categories..." style="flex:1;min-width:220px;max-width:380px;" />
+          <select id="menuMgrCatFilter" class="customer-input" style="width:auto;min-width:185px;">
+            <option value="all">All Categories</option>
+          </select>
         </div>
 
         <div class="table-card">
@@ -398,8 +401,9 @@
                 <th>Item Name</th>
                 <th>Category</th>
                 <th>Price (₱)</th>
+                <th>Options / Flavors</th>
                 <th>Status</th>
-                <th>Edit</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody id="menuManagerBody"></tbody>
@@ -509,7 +513,7 @@
     </div>
   </div>
 
-  <!-- ADD / EDIT MENU ITEM MODAL -->
+  <!-- ADD / EDIT MENU ITEM MODAL (FULL AUTHORITY STUDIO) -->
   <div class="modal-backdrop" id="editItemModal">
     <div class="modal-box">
       <div class="modal-head">
@@ -518,52 +522,95 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="editItemId" />
-        <div>
-          <label class="mod-group-title" style="display:block;">Item Name</label>
-          <input type="text" id="editItemName" class="customer-input" style="width:100%;" placeholder="e.g. Spanish Latte" />
+
+        <div class="item-studio-grid-2">
+          <div>
+            <label class="mod-group-title" style="display:block;">Item Name *</label>
+            <input type="text" id="editItemName" class="customer-input" style="width:100%;" placeholder="e.g. Fruit Pitcher / Spanish Latte" />
+          </div>
+          <div>
+            <label class="mod-group-title" style="display:block;">Base Price (₱) *</label>
+            <input type="number" id="editItemPrice" class="customer-input" style="width:100%;" min="0" step="1" placeholder="0" />
+          </div>
         </div>
+
         <div>
-          <label class="mod-group-title" style="display:block;">Category</label>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+            <label class="mod-group-title" style="margin:0;">Category</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" class="btn-secondary" id="editCurrentCategoryBtn" style="min-height:28px;padding:3px 10px;font-size:12px;">✏️ Edit Category</button>
+              <button type="button" class="btn-secondary" id="deleteCategoryBtn" style="display:none;min-height:28px;padding:3px 10px;font-size:12px;color:var(--red);border-color:#f1c2be;">🗑 Delete Category</button>
+            </div>
+          </div>
           <select id="editItemCat" class="customer-input" style="width:100%;"></select>
-          <div id="newCategoryRow" style="display:none;margin-top:8px;padding:10px;border:1.5px dashed var(--caramel, #c8873a);border-radius:10px;background:var(--cream);">
-            <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">➕ Create a New Category</div>
+          <div id="newCategoryRow" style="display:none;margin-top:8px;padding:10px 12px;border:1.5px dashed var(--caramel, #c8873a);border-radius:10px;background:var(--cream);">
+            <div style="font-size:12px;font-weight:800;color:var(--espresso);margin-bottom:6px;" id="catEditorHeading">➕ Create a New Category</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-              <input type="text" id="newCategoryIcon" class="customer-input" maxlength="4" placeholder="🍰" title="Emoji icon (optional)" style="width:56px;padding:8px;text-align:center;font-size:16px;" />
-              <input type="text" id="newCategoryName" class="customer-input" maxlength="40" placeholder="e.g. Pastries &amp; Desserts" style="flex:1;min-width:150px;padding:8px 10px;" />
-              <select id="newCategoryType" class="customer-input" title="Food categories get the takeout box fee and food add-on presets" style="width:120px;padding:8px;">
-                <option value="drink">☕ Drinks</option>
-                <option value="food">🍳 Food</option>
+              <input type="text" id="newCategoryIcon" class="customer-input" maxlength="4" placeholder="🍹" title="Emoji icon" style="width:56px;padding:8px;text-align:center;font-size:16px;" />
+              <input type="text" id="newCategoryName" class="customer-input" maxlength="40" placeholder="e.g. Pitcher Drinks" style="flex:1;min-width:150px;padding:8px 10px;" />
+              <select id="newCategoryType" class="customer-input" title="Food categories get the +₱10 takeout box fee" style="width:150px;padding:8px;font-size:13.5px;">
+                <option value="drink">☕ Drinks (No box fee)</option>
+                <option value="food">🍳 Food (+₱10 box)</option>
               </select>
             </div>
             <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:8px;">
               <button type="button" class="btn-secondary" id="cancelNewCategoryBtn" style="min-height:34px;padding:5px 12px;font-size:13px;">Cancel</button>
-              <button type="button" class="btn-primary" id="createCategoryBtn" style="min-height:34px;padding:5px 14px;font-size:13px;">Create Category</button>
+              <button type="button" class="btn-primary" id="createCategoryBtn" style="min-height:34px;padding:5px 14px;font-size:13px;">Save Category</button>
             </div>
           </div>
-          <button type="button" class="btn-secondary" id="deleteCategoryBtn" style="display:none;margin-top:6px;min-height:30px;padding:4px 10px;font-size:12px;color:var(--red);border-color:#f1c2be;">🗑 Delete this custom category</button>
         </div>
-        <div>
-          <label class="mod-group-title" style="display:block;">Price (₱)</label>
-          <input type="number" id="editItemPrice" class="customer-input" style="width:100%;" min="0" step="1" />
+
+        <div class="item-studio-grid-meta">
+          <div>
+            <label class="mod-group-title" style="display:block;">Availability</label>
+            <div class="avail-toggle-group" id="editItemAvailGroup">
+              <button type="button" class="avail-toggle-btn active-avail" data-availval="true">✓ Available</button>
+              <button type="button" class="avail-toggle-btn" data-availval="false">✕ Sold Out</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:145px 1fr;gap:8px;">
+            <div>
+              <label class="mod-group-title" style="display:block;">Tag / Badge</label>
+              <input type="text" id="editItemBadge" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;" maxlength="24" placeholder="e.g. New, Promo" />
+            </div>
+            <div>
+              <label class="mod-group-title" style="display:block;">QR Menu Description</label>
+              <input type="text" id="editItemDesc" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;" placeholder="Optional note shown to customers" />
+            </div>
+          </div>
         </div>
-        <div>
-          <label class="mod-group-title" style="display:block;">Options / Modifiers</label>
-          <select id="editItemModPreset" class="customer-input" style="width:100%;">
-            <option value="">None (1-tap add)</option>
-            <option value="temp">Hot / Iced Choice</option>
-            <option value="friesFlavor">Fries Flavor (Original / Cheese / BBQ / Sour Cream)</option>
-            <option value="wingCombo">Wings Combo (1 Flavor + Drink + Add-ons)</option>
-            <option value="wingPlatter">Wings Platter (1-3 Flavors + Add-ons)</option>
-          </select>
-        </div>
-        <div>
-          <label class="mod-group-title" style="display:block;">Short Description (Shown on QR Menu)</label>
-          <input type="text" id="editItemDesc" class="customer-input" style="width:100%;" placeholder="Optional description" />
+
+        <!-- FLAVORS, SIZES & CUSTOM MODIFIERS BUILDER -->
+        <div class="mod-studio-box">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div class="mod-group-title" style="margin:0;color:var(--espresso);font-size:13.5px;">🎛️ Flavors, Sizes &amp; Custom Options</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+                Add any choices (flavors, hot/iced, sizes, add-ons) with custom prices — or leave empty for 1-tap instant ordering.
+              </div>
+            </div>
+            <button type="button" class="btn-secondary" id="clearAllModGroupsBtn" style="display:none;min-height:28px;padding:2px 9px;font-size:11.5px;color:var(--red);border-color:#f1c2be;">Clear All Options</button>
+          </div>
+
+          <div class="mod-template-bar" id="modTemplateBar"></div>
+
+          <div id="modGroupsBuilderList" style="display:flex;flex-direction:column;gap:10px;"></div>
+
+          <label id="applyModsToCatWrap" style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-muted);cursor:pointer;user-select:none;padding-top:2px;">
+            <input type="checkbox" id="applyModsToCategoryChk" style="width:15px;height:15px;" />
+            <span>⚡ Also apply these exact option groups to all items in <strong id="applyModsCatLabel">this category</strong></span>
+          </label>
         </div>
       </div>
-      <div class="modal-foot">
-        <button class="btn-secondary" id="deleteItemBtn" style="color:var(--red);border-color:var(--red);display:none;">Delete</button>
-        <button class="btn-primary" id="saveItemBtn">Save Item</button>
+      <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn-secondary" id="deleteItemBtn" style="color:var(--red);border-color:var(--red);display:none;">🗑 Delete</button>
+          <button type="button" class="btn-secondary" id="duplicateItemBtn" style="display:none;">📋 Duplicate</button>
+        </div>
+        <div style="display:flex;gap:8px;margin-left:auto;">
+          <button type="button" class="btn-secondary" id="cancelEditItemBtn">Cancel</button>
+          <button type="button" class="btn-primary" id="saveItemBtn">💾 Save Item</button>
+        </div>
       </div>
     </div>
   </div>

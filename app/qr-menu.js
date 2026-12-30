@@ -309,8 +309,12 @@
   }
 
   function renderMenuCardHtml(it, extraCategoryLabel) {
-    const hotIced = it.modifiers && it.modifiers.includes("temp") ? "Hot / Iced" : "";
-    const subText = [hotIced, it.desc || ""].filter(Boolean).join(" • ");
+    const itemGroups = window.getTambayanItemModifiers ? window.getTambayanItemModifiers(it) : [];
+    const hasTemp = itemGroups.some((g) => g.id === "temp" || /^(temperature|hot\s*\/\s*iced)$/i.test(g.label));
+    const customGroupHint = !hasTemp && !it.desc && itemGroups.length > 0
+      ? itemGroups.map((g) => `${g.label}: ${g.options.slice(0, 4).map((o) => o.name).join(", ")}${g.options.length > 4 ? "…" : ""}`).join(" • ")
+      : "";
+    const subText = [hasTemp ? "Hot / Iced" : "", it.desc || customGroupHint].filter(Boolean).join(" • ");
     const alcoholTag = isAlcoholItem(it) ? `<span class="menu-badge age18">18+ ID Checked</span>` : "";
     const isBest = Boolean(bestSellerInfo && bestSellerInfo.isBestSeller && bestSellerInfo.isBestSeller(it));
     const hasNonLegacyBadge = it.badge && (!window.isLegacyBestSellerBadge || !window.isLegacyBestSellerBadge(it.badge));
@@ -350,7 +354,8 @@
       btn.addEventListener("click", () => {
         const item = items.find((x) => x.id === btn.dataset.add);
         if (!item || !item.available) return;
-        if (item.modifiers && item.modifiers.length > 0) {
+        const groups = window.getTambayanItemModifiers ? window.getTambayanItemModifiers(item) : [];
+        if (groups.length > 0) {
           openCustomerModModal(item);
         } else {
           addCartItem(item, [], 0, "", 1);
@@ -487,19 +492,50 @@
   }
 
   // Customer Item Modifier Sheet
+  function updateCustomerModConfirmBtn() {
+    const btn = document.getElementById("confirmCustModBtn");
+    if (!btn || !modItem) return;
+    const groups = window.getTambayanItemModifiers ? window.getTambayanItemModifiers(modItem) : [];
+    let extra = 0;
+    groups.forEach((grp) => {
+      (modSelections[grp.id] || []).forEach((cName) => {
+        const opt = grp.options.find((o) => o.name === cName);
+        if (opt) extra += Number(opt.price) || 0;
+      });
+    });
+    const unit = Math.max(0, (Number(modItem.price) || 0) + extra);
+    const total = unit * modQty;
+    btn.textContent = modQty > 1
+      ? `Add to Order (${modQty}x) • ${formatPHP(total)}`
+      : `Add to Order • ${formatPHP(total)}`;
+  }
+
+  function formatModRuleSubtitle(grp) {
+    if (!grp) return "";
+    if (/pick\s+\d/i.test(grp.label)) return "";
+    if (grp.type === "single") return grp.required ? "" : " (Optional)";
+    if (grp.min > 0 && grp.max > 0) return ` (Pick ${grp.min} to ${grp.max})`;
+    if (grp.min > 0) return ` (Pick at least ${grp.min})`;
+    if (grp.max > 0) return ` (Optional — up to ${grp.max})`;
+    return " (Optional)";
+  }
+
   function openCustomerModModal(item) {
     modItem = item;
     modSelections = {};
     modQty = 1;
     modNote = "";
 
-    item.modifiers.forEach((gId) => {
-      const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
-      if (!grp) return;
+    const groups = window.getTambayanItemModifiers ? window.getTambayanItemModifiers(item) : [];
+    groups.forEach((grp) => {
       if (grp.type === "single") {
-        modSelections[gId] = grp.defaultOption ? [grp.defaultOption] : [grp.options[0].name];
+        modSelections[grp.id] = grp.defaultOption
+          ? [grp.defaultOption]
+          : (grp.required && grp.options[0] ? [grp.options[0].name] : []);
       } else {
-        modSelections[gId] = grp.min > 0 ? [grp.options[0].name] : [];
+        modSelections[grp.id] = grp.min > 0
+          ? grp.options.slice(0, grp.min).map((o) => o.name)
+          : [];
       }
     });
 
@@ -512,17 +548,17 @@
     const body = document.getElementById("custModBody");
     let html = "";
 
-    modItem.modifiers.forEach((gId) => {
-      const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
-      if (!grp) return;
-      const sel = modSelections[gId] || [];
+    const groups = window.getTambayanItemModifiers ? window.getTambayanItemModifiers(modItem) : [];
+    groups.forEach((grp) => {
+      const sel = modSelections[grp.id] || [];
+      const ruleHint = formatModRuleSubtitle(grp);
       html += `<div>
-        <label class="field-label">${escapeHtml(grp.label)}</label>
+        <label class="field-label">${escapeHtml(grp.label)}${escapeHtml(ruleHint)}</label>
         <div class="mod-grid">
           ${grp.options.map((opt) => {
             const isSel = sel.includes(opt.name);
-            const extra = opt.price > 0 ? ` (+₱${opt.price})` : "";
-            return `<button type="button" class="mod-btn ${isSel ? "selected" : ""}" data-grp="${gId}" data-opt="${escapeHtml(opt.name)}">${escapeHtml(opt.name)}${extra}</button>`;
+            const extra = opt.price > 0 ? ` (+₱${opt.price})` : (opt.price < 0 ? ` (-₱${Math.abs(opt.price)})` : "");
+            return `<button type="button" class="mod-btn ${isSel ? "selected" : ""}" data-grp="${escapeHtml(grp.id)}" data-opt="${escapeHtml(opt.name)}">${escapeHtml(opt.name)}${extra}</button>`;
           }).join("")}
         </div>
       </div>`;
@@ -543,22 +579,31 @@
       </div>
     `;
     body.innerHTML = html;
+    updateCustomerModConfirmBtn();
 
     body.querySelectorAll(".mod-btn").forEach((b) => {
       b.addEventListener("click", () => {
         const gId = b.dataset.grp;
         const optName = b.dataset.opt;
-        const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
+        const grp = groups.find((g) => g.id === gId);
+        if (!grp) return;
         modNote = document.getElementById("cModNote").value;
 
         if (grp.type === "single") {
-          modSelections[gId] = [optName];
+          const cur = modSelections[gId] || [];
+          if (!grp.required && cur.includes(optName)) {
+            modSelections[gId] = [];
+          } else {
+            modSelections[gId] = [optName];
+          }
         } else {
           let arr = modSelections[gId] || [];
           if (arr.includes(optName)) {
             if (arr.length > (grp.min || 0)) arr = arr.filter((x) => x !== optName);
           } else if (!grp.max || arr.length < grp.max) {
             arr = [...arr, optName];
+          } else if (grp.max === 1) {
+            arr = [optName];
           }
           modSelections[gId] = arr;
         }
@@ -590,17 +635,22 @@
     const modLabels = [];
     let extra = 0;
 
-    modItem.modifiers.forEach((gId) => {
-      const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
-      if (!grp) return;
-      (modSelections[gId] || []).forEach((cName) => {
+    const groups = window.getTambayanItemModifiers ? window.getTambayanItemModifiers(modItem) : [];
+    for (let i = 0; i < groups.length; i++) {
+      const grp = groups[i];
+      const chosen = modSelections[grp.id] || [];
+      if (grp.required && chosen.length < Math.max(1, grp.min || 1)) {
+        alert(`Please choose at least ${Math.max(1, grp.min || 1)} option(s) for "${grp.label}".`);
+        return;
+      }
+      chosen.forEach((cName) => {
         const opt = grp.options.find((o) => o.name === cName);
         if (opt) {
-          modLabels.push(opt.price > 0 ? `${cName} (+₱${opt.price})` : cName);
-          extra += opt.price;
+          modLabels.push(opt.price > 0 ? `${cName} (+₱${opt.price})` : (opt.price < 0 ? `${cName} (-₱${Math.abs(opt.price)})` : cName));
+          extra += Number(opt.price) || 0;
         }
       });
-    });
+    }
 
     addCartItem(modItem, modLabels, extra, note, modQty);
     document.getElementById("custModSheet").classList.remove("open");

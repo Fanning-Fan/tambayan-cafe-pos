@@ -905,7 +905,8 @@
     }
 
     grid.innerHTML = filtered.map((item) => {
-      const hasMods = item.modifiers && item.modifiers.length > 0;
+      const itemGroups = window.getTambayanItemModifiers(item);
+      const hasMods = itemGroups.length > 0;
       const isBest = bestSellerInfo && bestSellerInfo.isBestSeller && bestSellerInfo.isBestSeller(item);
       let tagHtml = "";
       if (!item.available) {
@@ -916,7 +917,7 @@
       let badgeTop = "";
       if (isBest && item.available) {
         badgeTop = `<div class="pos-bestseller-tag" title="Best Seller in its category">🔥 Best Seller</div>`;
-      } else if (item.badge && !window.isLegacyBestSellerBadge(item.badge) && item.available && !hasMods) {
+      } else if (item.badge && !window.isLegacyBestSellerBadge(item.badge) && item.available && (!hasMods || item.customBadge)) {
         badgeTop = `<div style="font-size:10.5px;font-weight:800;color:var(--caramel-dark);margin-top:2px;">★ ${escapeHtml(item.badge)}</div>`;
       }
 
@@ -946,7 +947,7 @@
           alert(`"${item.name}" is currently marked Sold Out. You can re-enable it in Menu & QR.`);
           return;
         }
-        if (item.modifiers && item.modifiers.length > 0) {
+        if (window.getTambayanItemModifiers(item).length > 0) {
           openModifierModal(item, null);
         } else {
           addToCart(item, [], 0, [], "", 1);
@@ -1124,7 +1125,7 @@
     pendingDraftSavePreset = false;
     presetEditMode = false;
 
-    const itemMods = Array.isArray(item.modifiers) ? item.modifiers : [];
+    const itemModGroups = window.getTambayanItemModifiers(item);
 
     if (existingCartLine) {
       pendingNote = existingCartLine.note || "";
@@ -1141,22 +1142,24 @@
         ? existingCartLine.baseMods
         : (existingCartLine.mods || []);
 
-      itemMods.forEach((groupId) => {
-        const grp = window.TAMBAYAN_MODIFIER_GROUPS[groupId];
-        if (!grp) return;
+      itemModGroups.forEach((grp) => {
         const matched = grp.options
           .filter((opt) => {
-            const withPrice = opt.price > 0 ? `${opt.name} (+₱${opt.price})` : opt.name;
+            const withPrice = opt.price > 0 ? `${opt.name} (+₱${opt.price})` : (opt.price < 0 ? `${opt.name} (-₱${Math.abs(opt.price)})` : opt.name);
             return priorBaseMods.includes(opt.name) || priorBaseMods.includes(withPrice);
           })
           .map((opt) => opt.name);
 
         if (matched.length > 0) {
-          pendingSelections[groupId] = grp.type === "single" ? [matched[0]] : matched;
+          pendingSelections[grp.id] = grp.type === "single" ? [matched[0]] : matched;
         } else if (grp.type === "single") {
-          pendingSelections[groupId] = grp.defaultOption ? [grp.defaultOption] : [grp.options[0].name];
+          pendingSelections[grp.id] = grp.defaultOption
+            ? [grp.defaultOption]
+            : (grp.required && grp.options[0] ? [grp.options[0].name] : []);
         } else {
-          pendingSelections[groupId] = grp.min > 0 ? [grp.options[0].name] : [];
+          pendingSelections[grp.id] = grp.min > 0
+            ? grp.options.slice(0, grp.min).map((o) => o.name)
+            : [];
         }
       });
     } else {
@@ -1164,13 +1167,15 @@
       pendingQty = 1;
       pendingCustomExtras = [];
 
-      itemMods.forEach((groupId) => {
-        const grp = window.TAMBAYAN_MODIFIER_GROUPS[groupId];
-        if (!grp) return;
+      itemModGroups.forEach((grp) => {
         if (grp.type === "single") {
-          pendingSelections[groupId] = grp.defaultOption ? [grp.defaultOption] : [grp.options[0].name];
+          pendingSelections[grp.id] = grp.defaultOption
+            ? [grp.defaultOption]
+            : (grp.required && grp.options[0] ? [grp.options[0].name] : []);
         } else {
-          pendingSelections[groupId] = grp.min > 0 ? [grp.options[0].name] : [];
+          pendingSelections[grp.id] = grp.min > 0
+            ? grp.options.slice(0, grp.min).map((o) => o.name)
+            : [];
         }
       });
     }
@@ -1195,10 +1200,8 @@
     if (!pendingItem) return { basePrice: 0, stdExtra: 0, customExtra: 0, unitPrice: 0, lineTotal: 0 };
     const basePrice = Number(pendingItem.price) || 0;
     let stdExtra = 0;
-    (pendingItem.modifiers || []).forEach((gId) => {
-      const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
-      if (!grp) return;
-      (pendingSelections[gId] || []).forEach((cName) => {
+    window.getTambayanItemModifiers(pendingItem).forEach((grp) => {
+      (pendingSelections[grp.id] || []).forEach((cName) => {
         const optObj = grp.options.find((o) => o.name === cName);
         if (optObj) stdExtra += Number(optObj.price) || 0;
       });
@@ -1250,21 +1253,30 @@
     return true;
   }
 
+  function formatPosModGroupRuleHint(grp) {
+    if (!grp || /pick\s+\d/i.test(grp.label)) return "";
+    if (grp.type === "single") return grp.required ? "" : " (Optional — tap to select)";
+    if (grp.min > 0 && grp.max > 0) return ` (Pick ${grp.min} to ${grp.max})`;
+    if (grp.min > 0) return ` (Pick at least ${grp.min})`;
+    if (grp.max > 0) return ` (Optional — up to ${grp.max})`;
+    return " (Optional)";
+  }
+
   function renderModifierBody() {
     const body = document.getElementById("modModalBody");
     let html = "";
+    const activeModGroups = window.getTambayanItemModifiers(pendingItem);
 
-    (pendingItem.modifiers || []).forEach((groupId) => {
-      const grp = window.TAMBAYAN_MODIFIER_GROUPS[groupId];
-      if (!grp) return;
-      const selected = pendingSelections[groupId] || [];
+    activeModGroups.forEach((grp) => {
+      const selected = pendingSelections[grp.id] || [];
+      const ruleHint = formatPosModGroupRuleHint(grp);
       html += `<div>
-        <div class="mod-group-title">${escapeHtml(grp.label)}</div>
+        <div class="mod-group-title">${escapeHtml(grp.label)}${escapeHtml(ruleHint)}</div>
         <div class="mod-options">
           ${grp.options.map((opt) => {
             const isSel = selected.includes(opt.name);
-            const extra = opt.price > 0 ? ` (+₱${opt.price})` : "";
-            return `<button type="button" class="mod-opt-btn ${isSel ? "selected" : ""}" data-group="${groupId}" data-opt="${escapeHtml(opt.name)}">
+            const extra = opt.price > 0 ? ` (+₱${opt.price})` : (opt.price < 0 ? ` (-₱${Math.abs(opt.price)})` : "");
+            return `<button type="button" class="mod-opt-btn ${isSel ? "selected" : ""}" data-group="${escapeHtml(grp.id)}" data-opt="${escapeHtml(opt.name)}">
               <span>${escapeHtml(opt.name)}${extra}</span>
             </button>`;
           }).join("")}
@@ -1379,10 +1391,16 @@
         snapshotDraftInputsFromDom();
         const gId = btn.dataset.group;
         const optName = btn.dataset.opt;
-        const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
+        const grp = activeModGroups.find((g) => g.id === gId);
+        if (!grp) return;
 
         if (grp.type === "single") {
-          pendingSelections[gId] = [optName];
+          const cur = pendingSelections[gId] || [];
+          if (!grp.required && cur.includes(optName)) {
+            pendingSelections[gId] = [];
+          } else {
+            pendingSelections[gId] = [optName];
+          }
         } else {
           let arr = pendingSelections[gId] || [];
           if (arr.includes(optName)) {
@@ -1565,21 +1583,26 @@
     const baseModLabels = [];
     let stdExtraPrice = 0;
 
-    (pendingItem.modifiers || []).forEach((gId) => {
-      const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
-      if (!grp) return;
-      const chosen = pendingSelections[gId] || [];
+    const activeModGroups = window.getTambayanItemModifiers(pendingItem);
+    for (let i = 0; i < activeModGroups.length; i++) {
+      const grp = activeModGroups[i];
+      const chosen = pendingSelections[grp.id] || [];
+      if (grp.required && chosen.length < Math.max(1, grp.min || 1)) {
+        alert(`Please choose at least ${Math.max(1, grp.min || 1)} option(s) for "${grp.label}".`);
+        return;
+      }
       chosen.forEach((cName) => {
         const optObj = grp.options.find((o) => o.name === cName);
         if (optObj) {
-          baseModLabels.push(optObj.price > 0 ? `${cName} (+₱${optObj.price})` : cName);
+          const priceSuffix = optObj.price > 0 ? ` (+₱${optObj.price})` : (optObj.price < 0 ? ` (-₱${Math.abs(optObj.price)})` : "");
+          baseModLabels.push(`${cName}${priceSuffix}`);
           stdExtraPrice += Number(optObj.price) || 0;
         }
       });
-    });
+    }
 
     // If editing an existing cart line whose menu item had no modifier schema (e.g. legacy/QR line), preserve any non-custom baseMods
-    if (editingCartIdx !== null && cart[editingCartIdx] && (!pendingItem.modifiers || pendingItem.modifiers.length === 0)) {
+    if (editingCartIdx !== null && cart[editingCartIdx] && activeModGroups.length === 0) {
       const priorBase = cart[editingCartIdx].baseMods;
       if (Array.isArray(priorBase) && priorBase.length > 0) {
         priorBase.forEach((m) => baseModLabels.push(m));
@@ -1871,10 +1894,8 @@
 
       const catalogMatch = menuItems.find((m) => m.id === it.itemId || m.name === it.name);
       let stdModPrice = typeof it.stdModPrice === "number" ? it.stdModPrice : 0;
-      if (typeof it.stdModPrice !== "number" && catalogMatch && Array.isArray(catalogMatch.modifiers)) {
-        catalogMatch.modifiers.forEach((gId) => {
-          const grp = window.TAMBAYAN_MODIFIER_GROUPS[gId];
-          if (!grp) return;
+      if (typeof it.stdModPrice !== "number" && catalogMatch) {
+        window.getTambayanItemModifiers(catalogMatch).forEach((grp) => {
           grp.options.forEach((opt) => {
             if (opt.price > 0 && baseMods.includes(`${opt.name} (+₱${opt.price})`)) {
               stdModPrice += Number(opt.price) || 0;
@@ -3739,29 +3760,77 @@
     window.print();
   });
 
+  function populateMenuMgrCatFilter() {
+    const sel = document.getElementById("menuMgrCatFilter");
+    if (!sel) return;
+    const prev = sel.value || "all";
+    sel.innerHTML = `<option value="all">All Categories (${menuItems.length})</option>` +
+      window.TAMBAYAN_CATEGORIES
+        .filter((c) => c.id !== "all")
+        .map((c) => {
+          const cnt = menuItems.filter((m) => m.category === c.id).length;
+          return `<option value="${escapeHtml(c.id)}">${c.icon ? c.icon + " " : ""}${escapeHtml(c.name)} (${cnt})</option>`;
+        })
+        .join("");
+    if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+  }
+
+  function summarizeItemModifiersHtml(item) {
+    const groups = window.getTambayanItemModifiers(item);
+    if (groups.length === 0) {
+      return `<span style="font-size:12px;color:var(--text-muted);">⚡ 1-Tap Add</span>`;
+    }
+    return groups
+      .map((g) => `<span class="mgr-mod-pill" title="${escapeHtml(g.options.map((o) => o.name + (o.price > 0 ? " +₱" + o.price : "")).join(", "))}">${escapeHtml(g.label)} (${g.options.length})</span>`)
+      .join("");
+  }
+
   function renderMenuManager() {
     document.getElementById("menuTotalCount").textContent = menuItems.length;
+    populateMenuMgrCatFilter();
     const filterQ = document.getElementById("menuMgrSearch").value.trim().toLowerCase();
+    const filterCat = (document.getElementById("menuMgrCatFilter") && document.getElementById("menuMgrCatFilter").value) || "all";
     const catMap = {};
     window.TAMBAYAN_CATEGORIES.forEach((c) => { catMap[c.id] = c.name; });
 
-    const list = menuItems.filter((m) => !filterQ || m.name.toLowerCase().includes(filterQ) || (catMap[m.category] || "").toLowerCase().includes(filterQ));
+    const list = menuItems.filter((m) => {
+      if (filterCat !== "all" && m.category !== filterCat) return false;
+      if (!filterQ) return true;
+      const inName = m.name.toLowerCase().includes(filterQ);
+      const inCat = (catMap[m.category] || "").toLowerCase().includes(filterQ);
+      const inMods = window.getTambayanItemModifiers(m).some((g) =>
+        g.label.toLowerCase().includes(filterQ) || g.options.some((o) => o.name.toLowerCase().includes(filterQ))
+      );
+      return inName || inCat || inMods;
+    });
     const tbody = document.getElementById("menuManagerBody");
-    tbody.innerHTML = list.map((m) => `
+    tbody.innerHTML = list.map((m) => {
+      const badgeTag = m.badge && !window.isLegacyBestSellerBadge(m.badge)
+        ? `<span class="mgr-mod-pill" style="background:#fff8e6;border-color:#ebd08e;color:#8f4b00;margin-left:6px;">★ ${escapeHtml(m.badge)}</span>`
+        : "";
+      return `
       <tr>
-        <td><strong>${escapeHtml(m.name)}</strong></td>
+        <td>
+          <strong>${escapeHtml(m.name)}</strong>${badgeTag}
+          ${m.desc ? `<div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">${escapeHtml(m.desc)}</div>` : ""}
+        </td>
         <td>${escapeHtml(catMap[m.category] || m.category)}</td>
         <td><strong>${formatPHP(m.price)}</strong></td>
+        <td>${summarizeItemModifiersHtml(m)}</td>
         <td>
-          <button class="pill ${m.available ? "ready" : "preparing"}" style="border:none;cursor:pointer;padding:6px 12px;" data-toggle="${m.id}">
+          <button class="pill ${m.available ? "ready" : "preparing"}" style="border:none;cursor:pointer;padding:6px 12px;" data-toggle="${escapeHtml(m.id)}">
             ${m.available ? "✓ Available" : "✕ Sold Out"}
           </button>
         </td>
         <td>
-          <button class="btn-secondary" style="min-height:34px;padding:5px 12px;font-size:12.5px;" data-edit="${m.id}">Edit</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn-secondary" style="min-height:34px;padding:5px 11px;font-size:12.5px;" data-edit="${escapeHtml(m.id)}">✏️ Edit</button>
+            <button class="btn-secondary" style="min-height:34px;padding:5px 10px;font-size:12.5px;" data-dup="${escapeHtml(m.id)}" title="Duplicate item with all its options">📋</button>
+          </div>
         </td>
       </tr>
-    `).join("");
+    `;
+    }).join("");
 
     tbody.querySelectorAll("button[data-toggle]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -3777,23 +3846,564 @@
     tbody.querySelectorAll("button[data-edit]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const item = menuItems.find((x) => x.id === btn.dataset.edit);
-        if (item) openEditItemModal(item);
+        if (item) openEditItemModal(item, false);
+      });
+    });
+
+    tbody.querySelectorAll("button[data-dup]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const item = menuItems.find((x) => x.id === btn.dataset.dup);
+        if (item) openEditItemModal(item, true);
       });
     });
   }
 
   document.getElementById("menuMgrSearch").addEventListener("input", renderMenuManager);
+  document.getElementById("menuMgrCatFilter").addEventListener("change", renderMenuManager);
 
-  // Edit / Add Item Modal
+  // Full-Authority Edit / Add Item & Modifier Studio
   const NEW_CATEGORY_VALUE = "__new_category__";
   let lastRealCategory = "classic-coffee";
+  let catEditorMode = "closed"; // "closed" | "create" | "edit"
+  let editItemAvailable = true;
+  let draftModGroups = [];
+
+  function cloneModGroupForDraft(grp) {
+    const norm = window.normalizeTambayanModGroup(grp, Date.now());
+    if (!norm) {
+      return {
+        id: "cgrp_" + Date.now() + "_" + Math.floor(Math.random() * 999),
+        label: "Choose Flavor",
+        rule: "single_req",
+        max: 3,
+        defaultOption: "",
+        options: [
+          { name: "", price: 0 },
+          { name: "", price: 0 }
+        ]
+      };
+    }
+    let rule = "single_req";
+    if (norm.type === "single") {
+      rule = norm.required ? "single_req" : "single_opt";
+    } else {
+      rule = norm.required || norm.min > 0 ? "multi_req" : "multi_opt";
+    }
+    return {
+      id: norm.id,
+      label: norm.label,
+      rule,
+      max: norm.type === "multi" ? (norm.max || 0) : 1,
+      defaultOption: norm.defaultOption || "",
+      options: norm.options.map((o) => ({ name: o.name, price: Number(o.price) || 0 }))
+    };
+  }
+
+  function draftGroupToNormalized(dg, idx) {
+    const cleanOpts = (dg.options || [])
+      .map((o) => ({ name: String(o.name || "").trim(), price: Number(o.price) || 0 }))
+      .filter((o) => o.name !== "");
+    if (cleanOpts.length === 0) return null;
+
+    const isMulti = dg.rule === "multi_opt" || dg.rule === "multi_req";
+    const isReq = dg.rule === "single_req" || dg.rule === "multi_req";
+    const maxNum = Number(dg.max) || 0;
+    let defOpt = "";
+    if (!isMulti) {
+      const hasStarred = dg.defaultOption && cleanOpts.some((o) => o.name === dg.defaultOption);
+      defOpt = hasStarred ? dg.defaultOption : (isReq ? cleanOpts[0].name : "");
+    }
+    return {
+      id: String(dg.id || ("cgrp_" + Date.now() + "_" + idx)),
+      label: String(dg.label || "Choose Option").trim() || "Choose Option",
+      type: isMulti ? "multi" : "single",
+      required: isReq,
+      min: isReq ? 1 : 0,
+      max: isMulti ? (maxNum > 0 ? maxNum : 0) : 1,
+      defaultOption: defOpt,
+      options: cleanOpts
+    };
+  }
+
+  function getSavedModTemplates() {
+    return Array.isArray(storeConfig.savedModTemplates) ? storeConfig.savedModTemplates : [];
+  }
+
+  function saveModTemplates(nextList) {
+    storeConfig.savedModTemplates = nextList;
+    saveLocalStoreConfig();
+    if (Cloud.isConfigured && staffUser && Cloud.updateStoreConfig) {
+      Cloud.updateStoreConfig({ savedModTemplates: nextList }).catch(() => {});
+    }
+    renderModTemplateBar();
+  }
+
+  const BUILTIN_STARTER_TEMPLATES = [
+    {
+      key: "blank",
+      chip: "➕ Blank Option Group",
+      primary: true,
+      groups: [
+        {
+          label: "",
+          rule: "single_req",
+          max: 1,
+          defaultOption: "",
+          options: [{ name: "", price: 0 }, { name: "", price: 0 }]
+        }
+      ]
+    },
+    {
+      key: "flavors",
+      chip: "🍹 Drink / Pitcher Flavors",
+      groups: [
+        {
+          label: "Choose Flavor",
+          rule: "single_req",
+          max: 1,
+          defaultOption: "Blue Lemonade",
+          options: [
+            { name: "Blue Lemonade", price: 0 },
+            { name: "Cucumber", price: 0 },
+            { name: "Iced Lemon Tea", price: 0 }
+          ]
+        }
+      ]
+    },
+    {
+      key: "temp",
+      chip: "🌡️ Hot / Iced",
+      groups: [
+        {
+          id: "temp",
+          label: "Temperature",
+          rule: "single_req",
+          max: 1,
+          defaultOption: "Iced",
+          options: [
+            { name: "Iced", price: 0 },
+            { name: "Hot", price: 0 }
+          ]
+        }
+      ]
+    },
+    {
+      key: "sizes",
+      chip: "📏 Sizes",
+      groups: [
+        {
+          label: "Choose Size",
+          rule: "single_req",
+          max: 1,
+          defaultOption: "Regular",
+          options: [
+            { name: "Regular", price: 0 },
+            { name: "Large", price: 25 }
+          ]
+        }
+      ]
+    },
+    {
+      key: "sweetness",
+      chip: "🍬 Sweetness",
+      groups: [
+        {
+          label: "Sugar Level",
+          rule: "single_req",
+          max: 1,
+          defaultOption: "100% Normal",
+          options: [
+            { name: "100% Normal", price: 0 },
+            { name: "75% Less Sweet", price: 0 },
+            { name: "50% Half Sweet", price: 0 },
+            { name: "0% No Sugar", price: 0 }
+          ]
+        }
+      ]
+    },
+    {
+      key: "addons",
+      chip: "➕ Add-Ons (Multi)",
+      groups: [
+        {
+          label: "Optional Add-Ons",
+          rule: "multi_opt",
+          max: 0,
+          defaultOption: "",
+          options: [
+            { name: "Extra Shot", price: 30 },
+            { name: "Oat Milk", price: 40 }
+          ]
+        }
+      ]
+    },
+    {
+      key: "fries",
+      chip: "🍟 Fries Flavors",
+      groups: [cloneModGroupForDraft(window.TAMBAYAN_MODIFIER_GROUPS.friesFlavor)]
+    },
+    {
+      key: "wingCombo",
+      chip: "🍗 Wings Combo",
+      groups: [
+        cloneModGroupForDraft(window.TAMBAYAN_MODIFIER_GROUPS.wingFlavorSingle),
+        cloneModGroupForDraft(window.TAMBAYAN_MODIFIER_GROUPS.comboDrink),
+        cloneModGroupForDraft(window.TAMBAYAN_MODIFIER_GROUPS.wingAddons)
+      ]
+    },
+    {
+      key: "wingPlatter",
+      chip: "🍗 Wings Platter",
+      groups: [
+        cloneModGroupForDraft(window.TAMBAYAN_MODIFIER_GROUPS.wingFlavorMulti),
+        cloneModGroupForDraft(window.TAMBAYAN_MODIFIER_GROUPS.wingAddons)
+      ]
+    }
+  ];
+
+  function renderModTemplateBar() {
+    const bar = document.getElementById("modTemplateBar");
+    if (!bar) return;
+    const saved = getSavedModTemplates();
+    const builtinHtml = BUILTIN_STARTER_TEMPLATES.map((t) => `
+      <button type="button" class="mod-template-chip ${t.primary ? "primary-add" : ""}" data-startertpl="${escapeHtml(t.key)}">${escapeHtml(t.chip)}</button>
+    `).join("");
+    const savedHtml = saved.map((st) => `
+      <button type="button" class="mod-template-chip saved-tpl" data-savedtpl="${escapeHtml(st.id)}" title="Saved custom template">
+        <span>⭐ ${escapeHtml(st.name)}</span>
+        <span class="mod-template-del" data-delsavedtpl="${escapeHtml(st.id)}" title="Remove saved template">×</span>
+      </button>
+    `).join("");
+    bar.innerHTML = builtinHtml + savedHtml;
+
+    bar.querySelectorAll("button[data-startertpl]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tpl = BUILTIN_STARTER_TEMPLATES.find((t) => t.key === btn.dataset.startertpl);
+        if (!tpl) return;
+        tpl.groups.forEach((g) => {
+          draftModGroups.push({
+            id: g.id && g.id === "temp" && !draftModGroups.some((x) => x.id === "temp")
+              ? "temp"
+              : ("cgrp_" + Date.now() + "_" + Math.floor(Math.random() * 1000)),
+            label: g.label,
+            rule: g.rule || "single_req",
+            max: g.max !== undefined ? g.max : 1,
+            defaultOption: g.defaultOption || "",
+            options: g.options.map((o) => ({ name: o.name, price: Number(o.price) || 0 }))
+          });
+        });
+        renderModGroupsBuilder(draftModGroups.length - 1, tpl.key === "blank" ? "label" : null);
+      });
+    });
+
+    bar.querySelectorAll("[data-delsavedtpl]").forEach((delEl) => {
+      delEl.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const tid = delEl.dataset.delsavedtpl;
+        const found = getSavedModTemplates().find((s) => s.id === tid);
+        if (found && confirm(`Delete saved template "${found.name}"? (Items already using it won't be affected.)`)) {
+          saveModTemplates(getSavedModTemplates().filter((s) => s.id !== tid));
+        }
+      });
+    });
+
+    bar.querySelectorAll("button[data-savedtpl]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const found = getSavedModTemplates().find((s) => s.id === btn.dataset.savedtpl);
+        if (!found || !found.group) return;
+        const cloned = cloneModGroupForDraft(found.group);
+        cloned.id = "cgrp_" + Date.now() + "_" + Math.floor(Math.random() * 1000);
+        draftModGroups.push(cloned);
+        renderModGroupsBuilder(draftModGroups.length - 1, null);
+      });
+    });
+  }
+
+  function renderModGroupsBuilder(focusGroupIdx, focusTarget) {
+    const container = document.getElementById("modGroupsBuilderList");
+    const clearBtn = document.getElementById("clearAllModGroupsBtn");
+    if (!container) return;
+    if (clearBtn) clearBtn.style.display = draftModGroups.length > 0 ? "inline-flex" : "none";
+
+    if (draftModGroups.length === 0) {
+      container.innerHTML = `
+        <div class="mod-empty-banner">
+          ⚡ <strong>1-Tap Instant Add</strong> — Tapping this item in the Register adds it immediately with no popup.<br/>
+          <span style="font-size:12px;">Tap <strong>➕ Blank Option Group</strong> or any quick starter above to add flavors, sizes, or choices!</span>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = draftModGroups.map((dg, gIdx) => {
+      const isMulti = dg.rule === "multi_opt" || dg.rule === "multi_req";
+      const showStar = !isMulti;
+      return `
+        <div class="mod-group-card" data-mgidx="${gIdx}">
+          <div class="mod-group-card-head">
+            <input type="text" class="customer-input" data-mglbl="${gIdx}" value="${escapeHtml(dg.label)}" placeholder="Group Title (e.g. Pitcher Flavor, Size, Milk)" style="flex:1;min-width:170px;padding:7px 10px;font-size:14px;" />
+            <select class="customer-input" data-mgrule="${gIdx}" style="width:auto;min-width:175px;padding:7px 9px;font-size:13px;">
+              <option value="single_req" ${dg.rule === "single_req" ? "selected" : ""}>Pick 1 (Required)</option>
+              <option value="single_opt" ${dg.rule === "single_opt" ? "selected" : ""}>Pick 1 (Optional)</option>
+              <option value="multi_opt" ${dg.rule === "multi_opt" ? "selected" : ""}>Pick Multiple (Optional)</option>
+              <option value="multi_req" ${dg.rule === "multi_req" ? "selected" : ""}>Pick Multiple (Required)</option>
+            </select>
+            ${isMulti ? `
+              <div style="display:flex;align-items:center;gap:4px;" title="Maximum choices allowed (0 = unlimited)">
+                <span style="font-size:12px;font-weight:700;color:var(--text-muted);">Max:</span>
+                <input type="number" class="customer-input" data-mgmax="${gIdx}" value="${Number(dg.max) || 0}" min="0" max="20" style="width:58px;padding:6px 7px;font-size:13px;text-align:center;" />
+              </div>
+            ` : ""}
+            <div style="display:flex;gap:4px;margin-left:auto;">
+              ${draftModGroups.length > 1 ? `
+                <button type="button" class="mod-icon-btn" data-mgmove="${gIdx}:-1" title="Move group up" ${gIdx === 0 ? "disabled" : ""}>↑</button>
+                <button type="button" class="mod-icon-btn" data-mgmove="${gIdx}:1" title="Move group down" ${gIdx === draftModGroups.length - 1 ? "disabled" : ""}>↓</button>
+              ` : ""}
+              <button type="button" class="mod-icon-btn" data-mgsavetpl="${gIdx}" title="Save this group as a reusable Quick-Add button">⭐ Save</button>
+              <button type="button" class="mod-icon-btn danger" data-mgdel="${gIdx}" title="Remove this option group">🗑</button>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--text-muted);padding:0 2px;">
+            <span>${showStar ? "Tap ★ to set the default pre-selected choice • Press Enter to add next flavor" : "Choices &amp; extra prices (₱0 = free / included) • Press Enter to add next"}</span>
+            <span style="font-weight:700;">Extra ₱</span>
+          </div>
+
+          <div class="mod-choices-list">
+            ${dg.options.map((opt, oIdx) => {
+              const isDef = showStar && ((dg.defaultOption && dg.defaultOption === opt.name && opt.name !== "") || (!dg.defaultOption && dg.rule === "single_req" && oIdx === 0));
+              return `
+                <div class="mod-choice-row">
+                  ${showStar ? `
+                    <button type="button" class="mod-default-star ${isDef ? "is-default" : ""}" data-mcstar="${gIdx}:${oIdx}" title="${isDef ? "Default pre-selected option" : "Make default pre-selected option"}">★</button>
+                  ` : ""}
+                  <input type="text" class="customer-input" data-mcname="${gIdx}:${oIdx}" value="${escapeHtml(opt.name)}" placeholder="Flavor / choice name (e.g. Cucumber, Large)" style="flex:1;min-width:120px;padding:7px 10px;font-size:13.5px;" />
+                  <div style="display:flex;align-items:center;gap:3px;">
+                    <span style="font-size:12.5px;font-weight:800;color:var(--text-muted);">+₱</span>
+                    <input type="number" class="customer-input" data-mcprice="${gIdx}:${oIdx}" value="${Number(opt.price) || 0}" step="1" style="width:74px;padding:7px 8px;font-size:13.5px;text-align:right;" />
+                  </div>
+                  ${dg.options.length > 1 ? `
+                    <button type="button" class="mod-icon-btn" data-mcmove="${gIdx}:${oIdx}:-1" title="Move up" ${oIdx === 0 ? "disabled" : ""}>↑</button>
+                    <button type="button" class="mod-icon-btn" data-mcmove="${gIdx}:${oIdx}:1" title="Move down" ${oIdx === dg.options.length - 1 ? "disabled" : ""}>↓</button>
+                  ` : ""}
+                  <button type="button" class="mod-icon-btn danger" data-mcdel="${gIdx}:${oIdx}" title="Remove choice">✕</button>
+                </div>
+              `;
+            }).join("")}
+          </div>
+
+          <div style="display:flex;justify-content:flex-start;">
+            <button type="button" class="btn-secondary" data-mcadd="${gIdx}" style="min-height:32px;padding:4px 12px;font-size:12.5px;border-color:var(--caramel);color:var(--caramel-dark);">+ Add Flavor / Choice</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    // Live in-memory input bindings (no re-render while typing -> keeps iPad keyboard smooth!)
+    container.querySelectorAll("input[data-mglbl]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const gi = Number(inp.dataset.mglbl);
+        if (draftModGroups[gi]) draftModGroups[gi].label = inp.value;
+      });
+    });
+
+    container.querySelectorAll("select[data-mgrule]").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const gi = Number(sel.dataset.mgrule);
+        if (!draftModGroups[gi]) return;
+        draftModGroups[gi].rule = sel.value;
+        if (sel.value === "single_opt") draftModGroups[gi].defaultOption = "";
+        if (sel.value === "multi_req" && !draftModGroups[gi].max) draftModGroups[gi].max = 3;
+        renderModGroupsBuilder();
+      });
+    });
+
+    container.querySelectorAll("input[data-mgmax]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const gi = Number(inp.dataset.mgmax);
+        if (draftModGroups[gi]) draftModGroups[gi].max = Math.max(0, Number(inp.value) || 0);
+      });
+    });
+
+    container.querySelectorAll("input[data-mcname]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const [gi, oi] = inp.dataset.mcname.split(":").map(Number);
+        const grp = draftModGroups[gi];
+        if (!grp || !grp.options[oi]) return;
+        const prevName = grp.options[oi].name;
+        grp.options[oi].name = inp.value;
+        if (grp.defaultOption && grp.defaultOption === prevName) {
+          grp.defaultOption = inp.value.trim();
+        }
+      });
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          const [gi, oi] = inp.dataset.mcname.split(":").map(Number);
+          const grp = draftModGroups[gi];
+          if (!grp) return;
+          if (oi === grp.options.length - 1) {
+            grp.options.push({ name: "", price: 0 });
+            renderModGroupsBuilder(gi, `opt:${grp.options.length - 1}`);
+          } else {
+            const nextInp = container.querySelector(`input[data-mcname="${gi}:${oi + 1}"]`);
+            if (nextInp) nextInp.focus();
+          }
+        }
+      });
+    });
+
+    container.querySelectorAll("input[data-mcprice]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const [gi, oi] = inp.dataset.mcprice.split(":").map(Number);
+        if (draftModGroups[gi] && draftModGroups[gi].options[oi]) {
+          draftModGroups[gi].options[oi].price = Number(inp.value) || 0;
+        }
+      });
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          const [gi] = inp.dataset.mcprice.split(":").map(Number);
+          if (!draftModGroups[gi]) return;
+          draftModGroups[gi].options.push({ name: "", price: 0 });
+          renderModGroupsBuilder(gi, `opt:${draftModGroups[gi].options.length - 1}`);
+        }
+      });
+    });
+
+    container.querySelectorAll("button[data-mcstar]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [gi, oi] = btn.dataset.mcstar.split(":").map(Number);
+        const grp = draftModGroups[gi];
+        if (!grp || !grp.options[oi]) return;
+        const optName = grp.options[oi].name.trim();
+        if (!optName) {
+          alert("Type the choice/flavor name first before marking it as default.");
+          return;
+        }
+        if (grp.rule === "single_opt" && grp.defaultOption === optName) {
+          grp.defaultOption = "";
+        } else {
+          grp.defaultOption = optName;
+        }
+        renderModGroupsBuilder();
+      });
+    });
+
+    container.querySelectorAll("button[data-mcadd]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gi = Number(btn.dataset.mcadd);
+        if (!draftModGroups[gi]) return;
+        draftModGroups[gi].options.push({ name: "", price: 0 });
+        renderModGroupsBuilder(gi, `opt:${draftModGroups[gi].options.length - 1}`);
+      });
+    });
+
+    container.querySelectorAll("button[data-mcdel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [gi, oi] = btn.dataset.mcdel.split(":").map(Number);
+        const grp = draftModGroups[gi];
+        if (!grp) return;
+        grp.options.splice(oi, 1);
+        if (grp.options.length === 0) grp.options.push({ name: "", price: 0 });
+        renderModGroupsBuilder();
+      });
+    });
+
+    container.querySelectorAll("button[data-mcmove]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [gi, oi, dir] = btn.dataset.mcmove.split(":").map(Number);
+        const grp = draftModGroups[gi];
+        if (!grp) return;
+        const target = oi + dir;
+        if (target < 0 || target >= grp.options.length) return;
+        const tmp = grp.options[oi];
+        grp.options[oi] = grp.options[target];
+        grp.options[target] = tmp;
+        renderModGroupsBuilder();
+      });
+    });
+
+    container.querySelectorAll("button[data-mgmove]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [gi, dir] = btn.dataset.mgmove.split(":").map(Number);
+        const target = gi + dir;
+        if (target < 0 || target >= draftModGroups.length) return;
+        const tmp = draftModGroups[gi];
+        draftModGroups[gi] = draftModGroups[target];
+        draftModGroups[target] = tmp;
+        renderModGroupsBuilder();
+      });
+    });
+
+    container.querySelectorAll("button[data-mgdel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gi = Number(btn.dataset.mgdel);
+        draftModGroups.splice(gi, 1);
+        renderModGroupsBuilder();
+      });
+    });
+
+    container.querySelectorAll("button[data-mgsavetpl]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gi = Number(btn.dataset.mgsavetpl);
+        const norm = draftGroupToNormalized(draftModGroups[gi], gi + 1);
+        if (!norm) {
+          alert("Add at least one choice/flavor name before saving as a template.");
+          return;
+        }
+        const tplName = prompt("Name for this reusable Quick-Add template button:", norm.label);
+        if (!tplName || !tplName.trim()) return;
+        const cleanTplName = tplName.trim().slice(0, 32);
+        const list = getSavedModTemplates().filter((t) => t.name.toLowerCase() !== cleanTplName.toLowerCase());
+        list.push({
+          id: "stpl_" + Date.now(),
+          name: cleanTplName,
+          group: norm
+        });
+        saveModTemplates(list);
+      });
+    });
+
+    if (typeof focusGroupIdx === "number") {
+      if (focusTarget === "label") {
+        const el = container.querySelector(`input[data-mglbl="${focusGroupIdx}"]`);
+        if (el) el.focus();
+      } else if (focusTarget && focusTarget.startsWith("opt:")) {
+        const oi = Number(focusTarget.split(":")[1]);
+        const el = container.querySelector(`input[data-mcname="${focusGroupIdx}:${oi}"]`);
+        if (el) el.focus();
+      }
+    }
+  }
+
+  document.getElementById("clearAllModGroupsBtn").addEventListener("click", () => {
+    if (draftModGroups.length === 0) return;
+    draftModGroups = [];
+    renderModGroupsBuilder();
+  });
+
+  function setEditAvailUI(isAvail) {
+    editItemAvailable = Boolean(isAvail);
+    document.querySelectorAll("#editItemAvailGroup .avail-toggle-btn").forEach((b) => {
+      const bVal = b.dataset.availval === "true";
+      b.classList.toggle("active-avail", bVal && editItemAvailable);
+      b.classList.toggle("active-soldout", !bVal && !editItemAvailable);
+    });
+  }
+
+  document.querySelectorAll("#editItemAvailGroup .avail-toggle-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setEditAvailUI(btn.dataset.availval === "true");
+    });
+  });
 
   function populateEditCategories() {
     const sel = document.getElementById("editItemCat");
     const prev = sel.value;
     sel.innerHTML = window.TAMBAYAN_CATEGORIES
       .filter((c) => c.id !== "all")
-      .map((c) => `<option value="${escapeHtml(c.id)}">${c.icon ? c.icon + " " : ""}${escapeHtml(c.name)}${c.custom ? " (custom)" : ""}</option>`)
+      .map((c) => `<option value="${escapeHtml(c.id)}">${c.icon ? c.icon + " " : ""}${escapeHtml(c.name)}${c.isFood ? " (Food)" : ""}</option>`)
       .join("") + `<option value="${NEW_CATEGORY_VALUE}">➕ Create new category…</option>`;
     if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
     updateCategoryControls();
@@ -3808,6 +4418,7 @@
     renderCategories();
     renderMenuGrid();
     populateEditCategories();
+    populateMenuMgrCatFilter();
     if (document.getElementById("tab-menu-qr").classList.contains("active")) renderMenuManager();
   }
 
@@ -3828,20 +4439,59 @@
     return id;
   }
 
+  function updateApplyModsCategoryLabel() {
+    const sel = document.getElementById("editItemCat");
+    const cat = window.TAMBAYAN_CATEGORIES.find((c) => c.id === sel.value);
+    const lbl = document.getElementById("applyModsCatLabel");
+    if (lbl) {
+      const cnt = cat ? menuItems.filter((m) => m.category === cat.id).length : 0;
+      lbl.textContent = cat ? `${cat.name} (${cnt} items)` : "this category";
+    }
+  }
+
   function updateCategoryControls() {
     const sel = document.getElementById("editItemCat");
     const isNew = sel.value === NEW_CATEGORY_VALUE;
-    document.getElementById("newCategoryRow").style.display = isNew ? "block" : "none";
+    if (isNew) {
+      catEditorMode = "create";
+      document.getElementById("catEditorHeading").textContent = "➕ Create a New Category";
+      document.getElementById("createCategoryBtn").textContent = "Create Category";
+      document.getElementById("newCategoryRow").style.display = "block";
+    } else if (catEditorMode !== "edit") {
+      document.getElementById("newCategoryRow").style.display = "none";
+    }
     const cat = window.TAMBAYAN_CATEGORIES.find((c) => c.id === sel.value);
-    document.getElementById("deleteCategoryBtn").style.display = cat && cat.custom ? "inline-flex" : "none";
+    document.getElementById("editCurrentCategoryBtn").style.display = cat && !isNew ? "inline-flex" : "none";
+    document.getElementById("deleteCategoryBtn").style.display = cat && !isNew && window.TAMBAYAN_CATEGORIES.filter((c) => c.id !== "all").length > 1 ? "inline-flex" : "none";
     if (!isNew && sel.value) lastRealCategory = sel.value;
+    updateApplyModsCategoryLabel();
   }
 
   document.getElementById("editItemCat").addEventListener("change", () => {
-    updateCategoryControls();
-    if (document.getElementById("editItemCat").value === NEW_CATEGORY_VALUE) {
+    const sel = document.getElementById("editItemCat");
+    if (sel.value === NEW_CATEGORY_VALUE) {
+      resetNewCategoryForm();
+      catEditorMode = "create";
+      updateCategoryControls();
       document.getElementById("newCategoryName").focus();
+    } else {
+      catEditorMode = "closed";
+      updateCategoryControls();
     }
+  });
+
+  document.getElementById("editCurrentCategoryBtn").addEventListener("click", () => {
+    const sel = document.getElementById("editItemCat");
+    const cat = window.TAMBAYAN_CATEGORIES.find((c) => c.id === sel.value);
+    if (!cat || cat.id === "all") return;
+    catEditorMode = "edit";
+    document.getElementById("catEditorHeading").textContent = `✏️ Edit Category "${cat.name}"`;
+    document.getElementById("createCategoryBtn").textContent = "Save Category";
+    document.getElementById("newCategoryIcon").value = cat.icon || "🍽️";
+    document.getElementById("newCategoryName").value = cat.name || "";
+    document.getElementById("newCategoryType").value = cat.isFood ? "food" : "drink";
+    document.getElementById("newCategoryRow").style.display = "block";
+    document.getElementById("newCategoryName").focus();
   });
 
   function resetNewCategoryForm() {
@@ -3851,22 +4501,46 @@
   }
 
   document.getElementById("cancelNewCategoryBtn").addEventListener("click", () => {
+    catEditorMode = "closed";
     resetNewCategoryForm();
-    document.getElementById("editItemCat").value = lastRealCategory;
+    if (document.getElementById("editItemCat").value === NEW_CATEGORY_VALUE) {
+      document.getElementById("editItemCat").value = lastRealCategory;
+    }
     updateCategoryControls();
   });
 
-  function createCategoryFromForm() {
+  function saveOrCreateCategoryFromForm() {
     const nameEl = document.getElementById("newCategoryName");
     const name = nameEl.value.replace(/\s+/g, " ").trim().slice(0, 40);
     if (!name) {
-      alert("Please enter a name for the new category.");
+      alert("Please enter a name for the category.");
       nameEl.focus();
       return;
     }
+    const icon = document.getElementById("newCategoryIcon").value.trim() || "🍽️";
+    const isFood = document.getElementById("newCategoryType").value === "food";
+
+    if (catEditorMode === "edit") {
+      const targetId = document.getElementById("editItemCat").value;
+      const dup = window.TAMBAYAN_CATEGORIES.find((c) => c.id !== "all" && c.id !== targetId && c.name.toLowerCase() === name.toLowerCase());
+      if (dup) {
+        alert(`Another category is already named "${dup.name}".`);
+        return;
+      }
+      const nextList = getCustomCategories().filter((c) => c.id !== targetId);
+      nextList.push({ id: targetId, name, icon, isFood });
+      catEditorMode = "closed";
+      saveCustomCategories(nextList);
+      document.getElementById("editItemCat").value = targetId;
+      resetNewCategoryForm();
+      updateCategoryControls();
+      return;
+    }
+
     const existing = window.TAMBAYAN_CATEGORIES.find((c) => c.id !== "all" && c.name.toLowerCase() === name.toLowerCase());
     if (existing) {
       alert(`A category named "${existing.name}" already exists — it has been selected for you.`);
+      catEditorMode = "closed";
       document.getElementById("editItemCat").value = existing.id;
       resetNewCategoryForm();
       updateCategoryControls();
@@ -3875,21 +4549,22 @@
     const entry = {
       id: slugifyCategory(name),
       name,
-      icon: document.getElementById("newCategoryIcon").value.trim() || "🍽️",
-      isFood: document.getElementById("newCategoryType").value === "food"
+      icon,
+      isFood
     };
+    catEditorMode = "closed";
     saveCustomCategories(getCustomCategories().concat([entry]));
     document.getElementById("editItemCat").value = entry.id;
     resetNewCategoryForm();
     updateCategoryControls();
   }
 
-  document.getElementById("createCategoryBtn").addEventListener("click", createCategoryFromForm);
+  document.getElementById("createCategoryBtn").addEventListener("click", saveOrCreateCategoryFromForm);
   ["newCategoryName", "newCategoryIcon"].forEach((id) => {
     document.getElementById(id).addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") {
         ev.preventDefault();
-        createCategoryFromForm();
+        saveOrCreateCategoryFromForm();
       }
     });
   });
@@ -3897,69 +4572,156 @@
   document.getElementById("deleteCategoryBtn").addEventListener("click", () => {
     const sel = document.getElementById("editItemCat");
     const cat = window.TAMBAYAN_CATEGORIES.find((c) => c.id === sel.value);
-    if (!cat || !cat.custom) return;
+    if (!cat || cat.id === "all") return;
     const editingId = document.getElementById("editItemId").value;
     const usedBy = menuItems.filter((m) => m.category === cat.id && m.id !== editingId);
     if (usedBy.length > 0) {
-      alert(`Can't delete "${cat.name}" — ${usedBy.length} other menu item(s) still use it (e.g. ${usedBy[0].name}). Move them to another category first.`);
+      alert(`Can't delete "${cat.name}" — ${usedBy.length} menu item(s) still use it (e.g. ${usedBy[0].name}). Move or delete those items first.`);
       return;
     }
-    if (!confirm(`Delete the custom category "${cat.name}"?`)) return;
-    sel.value = "classic-coffee";
-    saveCustomCategories(getCustomCategories().filter((c) => c.id !== cat.id));
+    if (!confirm(`Delete the category "${cat.name}"?`)) return;
+    const isBuiltin = window.TAMBAYAN_BUILTIN_CATEGORIES.some((b) => b.id === cat.id);
+    let nextList = getCustomCategories().filter((c) => c.id !== cat.id);
+    if (isBuiltin) {
+      nextList.push({ id: cat.id, name: cat.name, deleted: true });
+    }
+    catEditorMode = "closed";
+    saveCustomCategories(nextList);
+    const fallbackCat = window.TAMBAYAN_CATEGORIES.find((c) => c.id !== "all");
+    if (fallbackCat) sel.value = fallbackCat.id;
     updateCategoryControls();
   });
 
   populateEditCategories();
 
-  function openEditItemModal(item) {
-    document.getElementById("editItemModalTitle").textContent = item ? "Edit Menu Item" : "Add New Menu Item";
-    document.getElementById("editItemId").value = item ? item.id : "";
-    document.getElementById("editItemName").value = item ? item.name : "";
+  function isExactStandardTempGroup(groups) {
+    if (!Array.isArray(groups) || groups.length !== 1) return false;
+    const g = groups[0];
+    return (
+      g.type === "single" &&
+      g.required === true &&
+      g.label === "Temperature" &&
+      g.defaultOption === "Iced" &&
+      g.options.length === 2 &&
+      g.options[0].name === "Iced" && Number(g.options[0].price) === 0 &&
+      g.options[1].name === "Hot" && Number(g.options[1].price) === 0
+    );
+  }
+
+  function applyNormalizedGroupsToItem(targetItem, normalizedGroups) {
+    if (!normalizedGroups || normalizedGroups.length === 0) {
+      targetItem.modifiers = [];
+      delete targetItem.customModifiers;
+    } else if (isExactStandardTempGroup(normalizedGroups)) {
+      targetItem.modifiers = ["temp"];
+      delete targetItem.customModifiers;
+    } else {
+      const cloned = JSON.parse(JSON.stringify(normalizedGroups));
+      targetItem.customModifiers = cloned;
+      targetItem.modifiers = cloned.map((g) => g.id);
+    }
+  }
+
+  function openEditItemModal(item, asDuplicate) {
+    const isNewOrDup = !item || Boolean(asDuplicate);
+    document.getElementById("editItemModalTitle").textContent = !item
+      ? "Add New Menu Item"
+      : (asDuplicate ? `Duplicate "${item.name}"` : "Edit Menu Item");
+    document.getElementById("editItemId").value = isNewOrDup ? "" : item.id;
+    document.getElementById("editItemName").value = item
+      ? (asDuplicate ? `${item.name} (Copy)` : item.name)
+      : "";
+
+    catEditorMode = "closed";
     populateEditCategories();
     resetNewCategoryForm();
-    document.getElementById("editItemCat").value = item ? item.category : "classic-coffee";
+    const defaultCat = (window.TAMBAYAN_CATEGORIES.find((c) => c.id !== "all") || { id: "classic-coffee" }).id;
+    document.getElementById("editItemCat").value = item && window.TAMBAYAN_CATEGORIES.some((c) => c.id === item.category)
+      ? item.category
+      : defaultCat;
     updateCategoryControls();
-    document.getElementById("editItemPrice").value = item ? item.price : "";
-    document.getElementById("editItemDesc").value = item ? item.desc || "" : "";
 
-    let preset = "";
-    if (item && item.modifiers) {
-      if (item.modifiers.includes("temp")) preset = "temp";
-      else if (item.modifiers.includes("friesFlavor")) preset = "friesFlavor";
-      else if (item.modifiers.includes("wingFlavorSingle")) preset = "wingCombo";
-      else if (item.modifiers.includes("wingFlavorMulti")) preset = "wingPlatter";
-    }
-    document.getElementById("editItemModPreset").value = preset;
-    document.getElementById("deleteItemBtn").style.display = item ? "block" : "none";
+    document.getElementById("editItemPrice").value = item ? item.price : "";
+    document.getElementById("editItemBadge").value = item && item.badge && !window.isLegacyBestSellerBadge(item.badge) ? item.badge : "";
+    document.getElementById("editItemDesc").value = item ? item.desc || "" : "";
+    setEditAvailUI(item ? item.available !== false : true);
+    document.getElementById("applyModsToCategoryChk").checked = false;
+
+    const existingGroups = item ? window.getTambayanItemModifiers(item) : [];
+    draftModGroups = existingGroups.map((g) => cloneModGroupForDraft(g));
+    renderModTemplateBar();
+    renderModGroupsBuilder();
+
+    document.getElementById("deleteItemBtn").style.display = !isNewOrDup ? "inline-flex" : "none";
+    document.getElementById("duplicateItemBtn").style.display = !isNewOrDup ? "inline-flex" : "none";
     document.getElementById("editItemModal").classList.add("open");
   }
 
-  document.getElementById("addNewItemBtn").addEventListener("click", () => openEditItemModal(null));
-  document.getElementById("closeEditItemModal").addEventListener("click", () => document.getElementById("editItemModal").classList.remove("open"));
+  function closeEditItemModalFn() {
+    document.getElementById("editItemModal").classList.remove("open");
+  }
+
+  document.getElementById("addNewItemBtn").addEventListener("click", () => openEditItemModal(null, false));
+  document.getElementById("closeEditItemModal").addEventListener("click", closeEditItemModalFn);
+  document.getElementById("cancelEditItemBtn").addEventListener("click", closeEditItemModalFn);
+
+  document.getElementById("duplicateItemBtn").addEventListener("click", () => {
+    const id = document.getElementById("editItemId").value;
+    const existing = menuItems.find((m) => m.id === id);
+    if (!existing) return;
+    // Preserve any unsaved option edits currently on screen when duplicating!
+    const liveCopy = Object.assign({}, existing, {
+      name: document.getElementById("editItemName").value.trim() || existing.name,
+      category: document.getElementById("editItemCat").value !== NEW_CATEGORY_VALUE ? document.getElementById("editItemCat").value : existing.category,
+      price: Number(document.getElementById("editItemPrice").value) || existing.price,
+      badge: document.getElementById("editItemBadge").value.trim(),
+      desc: document.getElementById("editItemDesc").value.trim(),
+      available: editItemAvailable,
+      customModifiers: draftModGroups.map((dg, idx) => draftGroupToNormalized(dg, idx + 1)).filter(Boolean)
+    });
+    openEditItemModal(liveCopy, true);
+    document.getElementById("editItemName").focus();
+    document.getElementById("editItemName").select();
+  });
 
   document.getElementById("saveItemBtn").addEventListener("click", () => {
     const id = document.getElementById("editItemId").value;
     const name = document.getElementById("editItemName").value.trim();
     const category = document.getElementById("editItemCat").value;
-    const price = Number(document.getElementById("editItemPrice").value);
-    if (category === NEW_CATEGORY_VALUE || !category) {
-      alert("Please finish creating the new category (tap \"Create Category\") or pick an existing one.");
+    const priceRaw = document.getElementById("editItemPrice").value;
+    const price = priceRaw === "" ? NaN : Number(priceRaw);
+    if (category === NEW_CATEGORY_VALUE || !category || catEditorMode === "create") {
+      alert("Please tap \"Create Category\" to save your new category first, or pick an existing category.");
       return;
     }
+    const badge = document.getElementById("editItemBadge").value.trim();
     const desc = document.getElementById("editItemDesc").value.trim();
-    const preset = document.getElementById("editItemModPreset").value;
 
     if (!name || isNaN(price) || price < 0) {
-      alert("Please enter a valid item name and price.");
+      alert("Please enter a valid item name and base price (₱0 or higher).");
       return;
     }
 
-    let modifiers = [];
-    if (preset === "temp") modifiers = ["temp"];
-    else if (preset === "friesFlavor") modifiers = ["friesFlavor"];
-    else if (preset === "wingCombo") modifiers = ["wingFlavorSingle", "comboDrink", "wingAddons"];
-    else if (preset === "wingPlatter") modifiers = ["wingFlavorMulti", "wingAddons"];
+    // Validate option groups: make sure no added group was left with 0 named choices
+    const normalizedGroups = [];
+    for (let i = 0; i < draftModGroups.length; i++) {
+      const dg = draftModGroups[i];
+      const norm = draftGroupToNormalized(dg, i + 1);
+      if (!norm) {
+        alert(`Option group #${i + 1} ("${dg.label || "Untitled"}") doesn't have any choices/flavors yet. Add at least 1 choice or tap 🗑 to remove that group.`);
+        return;
+      }
+      normalizedGroups.push(norm);
+    }
+
+    const applyToCat = document.getElementById("applyModsToCategoryChk").checked;
+    if (applyToCat) {
+      const catObj = window.TAMBAYAN_CATEGORIES.find((c) => c.id === category);
+      const othersCount = menuItems.filter((m) => m.category === category && m.id !== id).length;
+      if (othersCount > 0 && !confirm(`Also apply these ${normalizedGroups.length} option group(s) to all ${othersCount} other item(s) in "${catObj ? catObj.name : category}"?`)) {
+        return;
+      }
+    }
 
     if (id) {
       const existing = menuItems.find((m) => m.id === id);
@@ -3968,22 +4730,44 @@
         existing.category = category;
         existing.price = price;
         existing.desc = desc;
-        existing.modifiers = modifiers;
+        existing.available = editItemAvailable;
+        if (badge) {
+          existing.badge = badge;
+          existing.customBadge = true;
+        } else {
+          delete existing.badge;
+          delete existing.customBadge;
+        }
+        applyNormalizedGroupsToItem(existing, normalizedGroups);
       }
     } else {
-      menuItems.unshift({
+      const newItem = {
         id: "custom_" + Date.now(),
         category,
         name,
         price,
-        modifiers,
+        modifiers: [],
         desc,
-        available: true
+        available: editItemAvailable
+      };
+      if (badge) {
+        newItem.badge = badge;
+        newItem.customBadge = true;
+      }
+      applyNormalizedGroupsToItem(newItem, normalizedGroups);
+      menuItems.unshift(newItem);
+    }
+
+    if (applyToCat) {
+      menuItems.forEach((m) => {
+        if (m.category === category) {
+          applyNormalizedGroupsToItem(m, normalizedGroups);
+        }
       });
     }
 
     saveMenu(true);
-    document.getElementById("editItemModal").classList.remove("open");
+    closeEditItemModalFn();
     renderMenuManager();
     renderMenuGrid();
   });
