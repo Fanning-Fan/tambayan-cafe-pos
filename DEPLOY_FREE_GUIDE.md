@@ -16,14 +16,14 @@ Putting the `app/` folder on a free static host gives you an `https://` link so:
 1. Customers can scan your QR code using **their own mobile data** (no need to share your slow cafe Wi-Fi!).
 2. Your iPad or Samsung tablet caches the entire POS app onto its own storage (**100% Offline Mode**) so slow or disconnected Wi-Fi never interrupts order punching.
 
-### Easiest ₱0 Option — Netlify Drop (No installs needed):
-1. Go to **https://app.netlify.com/drop** (sign up for a free account — no credit card needed).
-2. Drag and drop the **`app`** folder (`C:\Users\Uziah Uriel D. Eslit\.gemini\antigravity\scratch\cafe-pos\app`) onto the page.
-3. Rename your site under *Site Configuration > Change site name* to something clean like `tambayan-cafe` so your links become:
-   - **Tablet POS Link:** `https://tambayan-cafe.netlify.app/`
-   - **Customer QR Menu Link:** `https://tambayan-cafe.netlify.app/menu.html`
+### Easiest ₱0 Forever Option — GitHub Pages (No credit limits, no credit card):
+1. Open **https://github.com/Fanning-Fan/tambayan-cafe-pos/settings/pages**
+2. Under **Build and deployment → Source**, select **GitHub Actions**.
+3. Within ~30 seconds, your permanent links are live at:
+   - **Tablet POS Link:** `https://fanning-fan.github.io/tambayan-cafe-pos/`
+   - **Customer QR Menu Link:** `https://fanning-fan.github.io/tambayan-cafe-pos/menu.html`
 
-*(Alternative ₱0 hosts that work the exact same way: **Cloudflare Pages** at `pages.cloudflare.com` or **GitHub Pages**.)*
+*(Every `git push` to `main` updates both links automatically with zero credit limits! Alternative ₱0 host: **Cloudflare Pages** at `pages.cloudflare.com`.)*
 
 ---
 

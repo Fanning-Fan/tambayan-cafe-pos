@@ -890,10 +890,6 @@
       let tagHtml = "";
       if (!item.available) {
         tagHtml = `<span class="item-tag soldout-tag">Sold Out</span>`;
-      } else if (item.modifiers && item.modifiers.includes("temp")) {
-        tagHtml = `<span class="item-tag">Hot/Iced • +Add-on</span>`;
-      } else if (hasMods) {
-        tagHtml = `<span class="item-tag">Options • +Add-on</span>`;
       }
       // Plain items: no grid button — add-ons/subs are added from the order list's "+ Add-on / Sub" button.
 
@@ -3357,8 +3353,11 @@
   const savedQrUrl = localStorage.getItem(STORAGE_KEYS.QR_URL);
   const defaultQrUrl = location.protocol.startsWith("http")
     ? new URL("menu.html", location.href).href
-    : "https://tambayan-cafe.netlify.app/menu.html";
-  qrUrlInput.value = savedQrUrl || defaultQrUrl;
+    : "https://fanning-fan.github.io/tambayan-cafe-pos/menu.html";
+  const effectiveQrUrl = savedQrUrl && !savedQrUrl.includes("tambayan-cafe.netlify.app")
+    ? savedQrUrl
+    : defaultQrUrl;
+  qrUrlInput.value = effectiveQrUrl;
 
   function renderQrPreview() {
     const url = qrUrlInput.value.trim() || defaultQrUrl;
