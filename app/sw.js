@@ -1,4 +1,4 @@
-const CACHE_NAME = "tambayan-pos-v33";
+const CACHE_NAME = "tambayan-pos-v34";
 const ASSETS = [
   "./",
   "./index.html",
@@ -79,7 +79,9 @@ self.addEventListener("fetch", (event) => {
           clearTimeout(timer);
           if (!settled) {
             settled = true;
-            resolve(caches.match(event.request));
+            resolve(
+              caches.match(event.request).then((exact) => exact || caches.match(event.request, { ignoreSearch: true }))
+            );
           }
         });
     })

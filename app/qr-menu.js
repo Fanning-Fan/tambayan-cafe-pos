@@ -2,8 +2,15 @@
 
 (function () {
   const IS_MOCK = Boolean(window.TAMBAYAN_IS_MOCK);
-  // Note: Do NOT register the heavy POS Service Worker (which pre-caches 250KB+ pos.js/styles.css)
-  // or attach a controllerchange auto-reload on customer QR phones — keeps mobile scanning fast & jitter-free!
+  // Note: Do NOT install a new POS Service Worker on customer phones (saves ~300KB download),
+  // while quietly updating any older Service Worker already installed on phones from previous visits!
+  if (!IS_MOCK && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        if (reg) reg.update().catch(() => {});
+      }).catch(() => {});
+    });
+  }
 
   const KEY_PREFIX = IS_MOCK ? "tambayan_mock_" : "tambayan_";
   const STORAGE_KEYS = {
