@@ -10,8 +10,9 @@ intake/**/*.png
 .clasp/
 deploy-*.zip
 
-# Keep sales pitch decks local/private (out of public GitHub repo)
+# Keep sales pitch decks & local sales recovery CSVs local/private (out of public GitHub repo)
 *.pptx
+recovery/
 
 # OS / Editor files
 .DS_Store

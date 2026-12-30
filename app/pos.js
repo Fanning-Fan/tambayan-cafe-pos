@@ -529,14 +529,35 @@
       txt.textContent = "Offline • Saving Locally";
     }
   }
+  let cloudBatchPushInFlight = false;
+  async function batchUpsertOrdersToCloud(orderList, forceRun) {
+    if (!navigator.onLine || !Cloud.isConfigured || !staffUser || !Cloud.upsertOrder) return 0;
+    if (cloudBatchPushInFlight && !forceRun) return 0;
+    const list = (orderList || []).filter((ord) => ord && ord.id && ord.status !== "pending_verification");
+    if (list.length === 0) return 0;
+    cloudBatchPushInFlight = true;
+    let pushed = 0;
+    const CHUNK = 15;
+    try {
+      for (let i = 0; i < list.length; i += CHUNK) {
+        const slice = list.slice(i, i + CHUNK);
+        await Promise.all(
+          slice.map((ord) =>
+            Cloud.upsertOrder(ord)
+              .then(() => { pushed += 1; })
+              .catch(() => {})
+          )
+        );
+      }
+    } finally {
+      cloudBatchPushInFlight = false;
+    }
+    return pushed;
+  }
+
   function pushAllLocalOrdersToCloud() {
     if (!navigator.onLine || !Cloud.isConfigured || !staffUser || !Cloud.upsertOrder) return;
-    // Re-push recent verified/modified local orders so Firestore also catches up after offline periods
-    orders.slice(0, 60).forEach((ord) => {
-      if (ord && ord.id && ord.status !== "pending_verification") {
-        Cloud.upsertOrder(ord).catch(() => {});
-      }
-    });
+    batchUpsertOrdersToCloud(orders).catch(() => {});
   }
 
   function handleNetworkRecovered() {
@@ -763,13 +784,12 @@
         }
       });
 
-      // Push any local-only orders to cloud in background
+      // Push any local-only orders to cloud in background (in throttled batches)
       const cloudIds = new Set(cloudList.map((c) => c.id));
-      orders.forEach((localOrd) => {
-        if (!cloudIds.has(localOrd.id) && navigator.onLine) {
-          Cloud.upsertOrder(localOrd).catch(() => {});
-        }
-      });
+      const localOnly = orders.filter((localOrd) => localOrd && localOrd.id && !cloudIds.has(localOrd.id));
+      if (localOnly.length > 0 && navigator.onLine) {
+        batchUpsertOrdersToCloud(localOnly).catch(() => {});
+      }
 
       orders = Array.from(byId.values()).sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -2852,15 +2872,19 @@
       return;
     }
     const rows = [
-      ["Date", "Time", "Order #", "Source", "Customer Name", "Customer Note", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Takeout Boxes", "Takeout Fee", "Discount", "Total", "Items"]
+      ["Date", "Time", "Order #", "Source", "Customer Name", "Customer Note", "Type", "Status", "Payment Method", "Ref", "Subtotal", "Takeout Boxes", "Takeout Fee", "Discount", "Total", "Items", "Order ID", "Created ISO", "Updated ISO"]
     ];
     valid.forEach((o) => {
       const t = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      const itemsStr = (o.items || []).map((i) => `${i.qty}x ${i.name}${i.mods && i.mods.length ? " (" + i.mods.join("/") + ")" : ""}`).join("; ");
+      const itemsStr = (o.items || []).map((i) => {
+        const lineRev = Math.round((Number(i.unitPrice) || 0) * (Number(i.qty) || 1) * 100) / 100;
+        return `${i.qty}x ${i.name}${i.mods && i.mods.length ? " (" + i.mods.join("/") + ")" : ""}${lineRev > 0 ? " [₱" + lineRev + "]" : ""}`;
+      }).join("; ");
       const boxCount = o.takeoutBoxes || (o.takeoutFee ? Math.round(o.takeoutFee / BOX_UNIT_PRICE) : 0);
       rows.push([
         o.dateStr, t, o.orderNumber || "", o.source || "pos", o.customerName, o.customerNote || "", o.orderType, o.status,
-        o.paymentMethod, o.paymentRef || "", o.subtotal || o.total, boxCount, o.takeoutFee || 0, o.discount || 0, o.total, itemsStr
+        o.paymentMethod, o.paymentRef || "", o.subtotal || o.total, boxCount, o.takeoutFee || 0, o.discount || 0, o.total, itemsStr,
+        o.id || "", o.createdAt || "", o.updatedAt || ""
       ]);
     });
     const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -2871,6 +2895,333 @@
     a.download = `tambayan-sales-${localDateStr(new Date())}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+  });
+
+  function parseCsvRows(text) {
+    const out = [];
+    let row = [];
+    let cur = "";
+    let inQ = false;
+    const clean = String(text || "").replace(/^\uFEFF/, "");
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQ) {
+        if (ch === '"' && clean[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else if (ch === '"') {
+          inQ = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQ = true;
+      } else if (ch === ",") {
+        row.push(cur);
+        cur = "";
+      } else if (ch === "\n") {
+        row.push(cur);
+        out.push(row);
+        row = [];
+        cur = "";
+      } else if (ch !== "\r") {
+        cur += ch;
+      }
+    }
+    if (cur.length > 0 || row.length > 0) {
+      row.push(cur);
+      out.push(row);
+    }
+    return out;
+  }
+
+  function parseCsvMoney(val) {
+    return Number(String(val || "0").replace(/[^0-9.-]/g, "")) || 0;
+  }
+
+  function parseCsvOrderTimestamp(dateStr, timeStr, orderId, explicitIso) {
+    if (explicitIso && !isNaN(new Date(explicitIso).getTime())) {
+      return new Date(explicitIso).toISOString();
+    }
+    const idMatch = String(orderId || "").match(/^(?:ord|qr)_(\d{13})/);
+    if (idMatch) {
+      const ms = Number(idMatch[1]);
+      if (ms > 1700000000000 && ms < 2100000000000) {
+        return new Date(ms).toISOString();
+      }
+    }
+    const tm = String(timeStr || "12:00 PM").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    let hh = 12;
+    let mm = 0;
+    if (tm) {
+      hh = Number(tm[1]);
+      mm = Number(tm[2]);
+      const ap = (tm[3] || "").toUpperCase();
+      if (ap === "PM" && hh < 12) hh += 12;
+      if (ap === "AM" && hh === 12) hh = 0;
+    }
+    const pad = (n) => String(n).padStart(2, "0");
+    const parsed = new Date(`${dateStr}T${pad(hh)}:${pad(mm)}:00+08:00`);
+    return isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+  }
+
+  function parseCsvItemsList(itemsStr, isSheetStyle, fallbackSubtotal) {
+    const raw = String(itemsStr || "").trim();
+    if (!raw) return [];
+    const byName = new Map();
+    menuItems.forEach((m) => byName.set(String(m.name || "").trim().toLowerCase(), m));
+
+    const parts = raw.split(/;\s+/);
+    const parsed = parts.map((part) => {
+      let rest = part.trim();
+      let lineRev = null;
+      const revMatch = rest.match(/\s*\[₱([\d.,]+)\]\s*$/);
+      if (revMatch) {
+        lineRev = parseCsvMoney(revMatch[1]);
+        rest = rest.slice(0, revMatch.index).trim();
+      }
+      const qm = rest.match(/^(\d+)x\s+(.+)$/);
+      const qty = qm ? Number(qm[1]) || 1 : 1;
+      const nameAndMods = qm ? qm[2].trim() : rest;
+
+      let baseName = nameAndMods;
+      let mods = [];
+      if (!byName.has(nameAndMods.toLowerCase()) && nameAndMods.endsWith(")")) {
+        let depth = 0;
+        let openIdx = -1;
+        for (let i = nameAndMods.length - 1; i >= 0; i--) {
+          if (nameAndMods[i] === ")") depth += 1;
+          else if (nameAndMods[i] === "(") {
+            depth -= 1;
+            if (depth === 0) {
+              openIdx = i;
+              break;
+            }
+          }
+        }
+        if (openIdx > 0) {
+          const candidate = nameAndMods.slice(0, openIdx).trim();
+          const inside = nameAndMods.slice(openIdx + 1, -1).trim();
+          if (!/^(?:1 pc|Regular|Double Scooped|Shot)$/i.test(inside)) {
+            baseName = candidate;
+            mods = isSheetStyle
+              ? inside.split(/,\s+/).filter(Boolean)
+              : inside.split(/\//).filter(Boolean);
+          }
+        }
+      }
+
+      const mItem = byName.get(baseName.toLowerCase());
+      let unitPrice = 0;
+      if (lineRev !== null && qty > 0) {
+        unitPrice = Math.round((lineRev / qty) * 100) / 100;
+      } else if (mItem) {
+        let extra = 0;
+        mods.forEach((md) => {
+          const em = md.match(/\(\+₱([\d.]+)\)/);
+          if (em) extra += Number(em[1]) || 0;
+        });
+        unitPrice = (Number(mItem.price) || 0) + extra;
+      }
+      return {
+        itemId: mItem ? mItem.id : `custom_${baseName.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+        category: mItem ? mItem.category || "" : "",
+        name: mItem ? mItem.name : baseName,
+        qty,
+        unitPrice,
+        mods,
+        servedQty: 0
+      };
+    });
+
+    const sum = parsed.reduce((acc, it) => acc + it.unitPrice * it.qty, 0);
+    if (fallbackSubtotal > 0 && sum === 0 && parsed.length === 1) {
+      parsed[0].unitPrice = Math.round((fallbackSubtotal / parsed[0].qty) * 100) / 100;
+    }
+    return parsed;
+  }
+
+  document.getElementById("importCsvBtn").addEventListener("click", () => {
+    document.getElementById("importCsvFileInput").value = "";
+    document.getElementById("importCsvFileInput").click();
+  });
+
+  document.getElementById("importCsvFileInput").addEventListener("change", async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const importBtn = document.getElementById("importCsvBtn");
+    const origText = importBtn.textContent;
+    importBtn.disabled = true;
+    importBtn.textContent = "⏳ Importing...";
+
+    try {
+      const text = await file.text();
+      const allRows = parseCsvRows(text).filter((r) => r.some((cell) => String(cell || "").trim() !== ""));
+      let headerIdx = allRows.findIndex((r) => String(r[0] || "").trim().toLowerCase() === "date" && r.length >= 15);
+      if (headerIdx === -1) {
+        alert("Could not find a valid Tambayan Sales CSV header row ('Date, Time, Order #...').");
+        return;
+      }
+
+      const headers = allRows[headerIdx].map((h) => String(h || "").trim().toLowerCase());
+      const isGoogleSheetTx = headers.includes("channel") && headers.includes("items ordered");
+      const dataRows = allRows.slice(headerIdx + 1);
+
+      const byId = new Map();
+      orders.forEach((o) => {
+        if (o && o.id) byId.set(o.id, o);
+      });
+
+      const importedList = [];
+      dataRows.forEach((r, idx) => {
+        const dateStr = String(r[0] || "").trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+
+        let ordObj = null;
+        if (isGoogleSheetTx) {
+          const timeStr = String(r[1] || "").trim();
+          const numClean = String(r[2] || "").replace("#", "").trim();
+          const source = String(r[3] || "").toLowerCase().includes("qr") ? "qr" : "pos";
+          const customerName = String(r[4] || "Walk-in").trim();
+          const oType = String(r[5] || "Dine-In").trim();
+          const status = String(r[6] || "completed").trim().toLowerCase();
+          const paymentMethod = String(r[7] || "Cash").trim();
+          const refCol = String(r[8] || "").trim();
+          let paymentRef = refCol;
+          let customerNote = "";
+          if (refCol.includes("📝")) {
+            const segs = refCol.split(/\s*•\s*/);
+            const nSeg = segs.find((s) => s.startsWith("📝"));
+            customerNote = nSeg ? nSeg.replace(/^📝\s*/, "") : "";
+            paymentRef = segs.filter((s) => !s.startsWith("📝")).join(" • ");
+          }
+          const subtotal = parseCsvMoney(r[10]);
+          const boxes = Number(r[11]) || 0;
+          const fee = parseCsvMoney(r[12]);
+          const disc = parseCsvMoney(r[13]);
+          const total = parseCsvMoney(r[14]);
+          const oid = String(r[16] || "").trim() || `csv_${dateStr.replace(/-/g, "")}_${numClean || idx}`;
+          const createdAt = parseCsvOrderTimestamp(dateStr, timeStr, oid, "");
+          ordObj = {
+            id: oid,
+            source,
+            orderNumber: numClean && numClean !== "-" ? Number(numClean) : "",
+            customerName,
+            customerNote,
+            orderType: oType,
+            status,
+            paymentMethod,
+            paymentRef,
+            subtotal,
+            takeoutBoxes: boxes,
+            takeoutFee: fee,
+            discount: disc,
+            total,
+            items: parseCsvItemsList(r[9], true, subtotal),
+            createdAt,
+            updatedAt: createdAt,
+            dateStr
+          };
+        } else {
+          const timeStr = String(r[1] || "").trim();
+          const numClean = String(r[2] || "").replace("#", "").trim();
+          const source = String(r[3] || "pos").trim().toLowerCase() === "qr" ? "qr" : "pos";
+          const customerName = String(r[4] || "Walk-in").trim();
+          const customerNote = String(r[5] || "").trim();
+          const oType = String(r[6] || "Dine-In").trim();
+          const status = String(r[7] || "completed").trim().toLowerCase();
+          const paymentMethod = String(r[8] || "Cash").trim();
+          const paymentRef = String(r[9] || "").trim();
+          const subtotal = parseCsvMoney(r[10]);
+          const boxes = Number(r[11]) || 0;
+          const fee = parseCsvMoney(r[12]);
+          const disc = parseCsvMoney(r[13]);
+          const total = parseCsvMoney(r[14]);
+          const itemsRaw = String(r[15] || "");
+          let oid = String(r[16] || "").trim();
+          const explicitCreated = String(r[17] || "").trim();
+          const explicitUpdated = String(r[18] || "").trim();
+
+          if (!oid) {
+            const existingMatch = orders.find((eo) =>
+              eo.dateStr === dateStr &&
+              String(eo.orderNumber || "") === numClean &&
+              String(eo.customerName || "").trim().toLowerCase() === customerName.toLowerCase() &&
+              Math.round(Number(eo.total) || 0) === Math.round(total)
+            );
+            oid = existingMatch
+              ? existingMatch.id
+              : `csv_${dateStr.replace(/-/g, "")}_${numClean || timeStr.replace(/[^0-9]/g, "")}_${Math.round(total)}_${idx}`;
+          }
+          const createdAt = parseCsvOrderTimestamp(dateStr, timeStr, oid, explicitCreated);
+          const updatedAt = explicitUpdated && !isNaN(new Date(explicitUpdated).getTime())
+            ? new Date(explicitUpdated).toISOString()
+            : createdAt;
+
+          ordObj = {
+            id: oid,
+            source,
+            orderNumber: numClean ? Number(numClean) : "",
+            customerName,
+            customerNote,
+            orderType: oType,
+            status,
+            paymentMethod,
+            paymentRef,
+            subtotal,
+            takeoutBoxes: boxes,
+            takeoutFee: fee,
+            discount: disc,
+            total,
+            items: parseCsvItemsList(itemsRaw, false, subtotal),
+            createdAt,
+            updatedAt,
+            dateStr
+          };
+        }
+
+        if (ordObj) {
+          byId.set(ordObj.id, Object.assign({}, byId.get(ordObj.id) || {}, ordObj));
+          importedList.push(byId.get(ordObj.id));
+        }
+      });
+
+      if (importedList.length === 0) {
+        alert("No valid order rows were found in the selected file.");
+        return;
+      }
+
+      orders = Array.from(byId.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      saveOrders();
+      renderSales();
+      renderOrders();
+      refreshBestSellersAndSync(false);
+      renderMenuGrid();
+
+      let cloudMsg = "";
+      if (Cloud.isConfigured && staffUser && navigator.onLine) {
+        importBtn.textContent = `☁️ Syncing ${importedList.length}...`;
+        const pushed = await batchUpsertOrdersToCloud(importedList, true);
+        cloudMsg = `\n• Cloud / iPad Sync: ${pushed} orders synced to Firebase!`;
+      } else if (Cloud.isConfigured && !staffUser) {
+        cloudMsg = `\n• Note: Unlock your Staff PIN in "Menu & QR" so these orders sync to Firebase & your iPad automatically.`;
+      }
+
+      if (sheetsConfig.webhookUrl && navigator.onLine) {
+        importBtn.textContent = "📗 Syncing Sheet...";
+        await syncOrdersToGoogleSheet(true);
+        cloudMsg += `\n• Google Sheets: All tabs & charts updated!`;
+      }
+
+      alert(`✅ Restored & merged ${importedList.length} orders!${cloudMsg}`);
+    } catch (err) {
+      alert("CSV Import error: " + (err && err.message ? err.message : String(err)));
+    } finally {
+      importBtn.disabled = false;
+      importBtn.textContent = origText;
+    }
   });
 
   // Live Google Sheets Auto-Sync Engine (Offline Queue -> Auto-Sync on Wi-Fi)

@@ -245,13 +245,13 @@
       });
     },
 
-    // Staff: listen to recent orders (active + recent days)
+    // Staff: listen to orders across history (raised from 250 so multi-month sales stay synced across tablets)
     listenStaffOrders(cb) {
       if (!db) return () => {};
       return db
         .collection("orders")
         .orderBy("createdAt", "desc")
-        .limit(250)
+        .limit(5000)
         .onSnapshot(
           (snap) => {
             const list = [];
