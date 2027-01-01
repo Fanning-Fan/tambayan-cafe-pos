@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=34" />
+  <link rel="stylesheet" href="styles.css?v=35" />
 </head>
 <body>
   <!-- STAFF PIN LOCK OVERLAY (Active when Firebase is configured & device is not unlocked) -->
@@ -31,7 +31,7 @@
       <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--text-muted);">
         Customer looking for our menu?<br />
         <a href="menu.html" style="color:var(--caramel-dark);font-weight:800;text-decoration:none;display:inline-block;margin-top:4px;">📖 Open Digital Menu &rarr;</a>
-        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.28</button></div>
+        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.35</button></div>
       </div>
     </div>
   </div>
@@ -43,7 +43,7 @@
         <div class="brand-logo">☕</div>
         <div>
           <div class="brand-title">TAMBAYAN CAFE</div>
-          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.28</button></div>
+          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.35</button></div>
         </div>
       </div>
 
@@ -210,9 +210,10 @@
         <div class="section-header">
           <div>
             <h2>Active Prep &amp; Ready Queue</h2>
-            <div style="font-size:13px;color:var(--text-muted);">Tracked by customer name. Marking Ready notifies QR customers live on their phone!</div>
+            <div style="font-size:13px;color:var(--text-muted);">Tracked by customer name. Tap <strong>✓ Served &amp; Done</strong> to clear finished tickets from this screen (keeps 100% of sales).</div>
           </div>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn-secondary" id="completeAllActiveOrdersBtn" style="display:none;color:var(--green);border-color:#a7d7b8;background:#f2fbf5;font-weight:800;" title="Mark all active orders as Served/Completed to clear the screen while keeping 100% of sales">✅ Mark All Active Served</button>
             <button class="btn-secondary" id="toggleCompletedOrdersBtn">Show Completed Today</button>
           </div>
         </div>
@@ -256,7 +257,10 @@
           </table>
         </div>
 
-        <h3 style="margin:16px 0 10px;font-size:16px;">Transactions</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0 10px;">
+          <h3 style="margin:0;font-size:16px;">Transactions</h3>
+        </div>
+        <div id="voidedOrdersRecoveryBar" class="void-recovery-banner" style="display:none;"></div>
         <div class="table-card">
           <table>
             <thead>
@@ -702,35 +706,103 @@
     </div>
   </div>
 
-  <!-- REMOVE / CANCEL / VOID ORDER MODAL (Syncs live to Customer's QR Phone & Google Sheets) -->
+  <!-- REMOVE UNPAID QR / HIGH-FRICTION VOID PAID SALE MODAL -->
   <div class="modal-backdrop" id="cancelOrderModal">
-    <div class="modal-box" style="max-width:480px;">
-      <div class="modal-head">
-        <h3 id="cancelOrderModalTitle">✕ Remove / Cancel Order</h3>
+    <div class="modal-box" style="max-width:520px;">
+      <div class="modal-head" id="cancelOrderModalHead">
+        <h3 id="cancelOrderModalTitle">🚫 Void Paid Sale</h3>
         <button class="modal-close" id="closeCancelOrderModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
       </div>
       <div class="modal-body">
         <div id="cancelOrderSummaryBox" style="background:var(--cream);border:1.5px solid var(--border);border-radius:12px;padding:11px 13px;font-size:13.5px;"></div>
+
+        <!-- High-friction financial warning + safe "Mark Completed Instead" escape hatch for paid orders -->
+        <div id="voidDangerCallout" class="void-danger-callout" style="display:none;">
+          <div class="void-danger-headline">⚠️ STOP — THIS ERASES <span id="voidDangerAmount">₱0</span> FROM DAILY SALES!</div>
+          <div class="void-danger-copy">
+            Only void an order if money was <strong>refunded / never collected</strong> or punched by mistake.
+            If the customer already paid and got their food/drinks, <strong>DO NOT VOID</strong> — mark it Completed instead.
+          </div>
+          <button type="button" class="btn-primary void-safe-complete-btn" id="markCompletedInsteadOfVoidBtn" style="display:none;">
+            ✅ Customer Paid — Mark Completed Instead (Keep Sale)
+          </button>
+        </div>
+
+        <!-- Circuit breaker when 2+ paid orders have already been voided on the same day -->
+        <div id="massVoidAlertBox" class="mass-void-alert" style="display:none;">
+          <div style="font-weight:900;font-size:13.5px;color:#7f1d1d;">
+            🚨 ANOMALY ALERT: <span id="massVoidCountLabel">2</span> sales have ALREADY been voided on <span id="massVoidDateLabel">today</span>!
+          </div>
+          <div style="font-size:12.5px;color:#991b1b;line-height:1.4;">
+            To prevent accidental mass-voiding of daily sales, type <strong>VOID</strong> in capital letters below:
+          </div>
+          <input type="text" id="massVoidWordInput" class="customer-input" style="width:100%;border-color:#dc2626;font-weight:800;letter-spacing:1.5px;" maxlength="16" placeholder="Type VOID in all caps" autocomplete="off" />
+        </div>
+
         <div id="cancelOrderQrHint" style="font-size:12.5px;color:var(--text-muted);line-height:1.45;">
           📲 <strong>Customer Phone Notification:</strong> Their phone screen will immediately update to show this order was removed with your reason below.
         </div>
+
         <div>
-          <div style="font-size:11.5px;font-weight:800;color:var(--text-muted);margin-bottom:6px;">Quick reason (1-tap):</div>
-          <div class="cust-note-chips" id="cancelReasonChips">
-            <button type="button" class="cust-note-chip" data-creason="Cancelled at counter">Cancelled at counter</button>
-            <button type="button" class="cust-note-chip" data-creason="Item currently sold out — please pick another item">Item sold out</button>
-            <button type="button" class="cust-note-chip" data-creason="Customer changed order">Customer changed order</button>
-            <button type="button" class="cust-note-chip" data-creason="Duplicate order">Duplicate order</button>
-          </div>
+          <div style="font-size:11.5px;font-weight:800;color:var(--text-muted);margin-bottom:6px;" id="cancelReasonChipsHeading">Select or type reason:</div>
+          <div class="cust-note-chips" id="cancelReasonChips"></div>
         </div>
+
         <div>
-          <label class="mod-group-title" for="cancelReasonInput" style="display:block;">Reason / Message (Shown to Customer if QR Order)</label>
-          <input type="text" id="cancelReasonInput" class="customer-input" style="width:100%;" maxlength="120" placeholder="e.g. Cancelled at counter — please check with staff" />
+          <label class="mod-group-title" id="cancelReasonLabel" for="cancelReasonInput" style="display:block;">Mandatory Void Reason *</label>
+          <input type="text" id="cancelReasonInput" class="customer-input" style="width:100%;" maxlength="120" placeholder="Required: explain why this sale is being voided..." autocomplete="off" />
         </div>
+
+        <label id="voidConfirmCheckWrap" class="void-confirm-check" style="display:none;">
+          <input type="checkbox" id="voidConfirmMoneyCheckbox" />
+          <span id="voidConfirmCheckText">I confirm this payment was NOT collected (or was refunded to the customer) and must be deducted from Daily Sales.</span>
+        </label>
+
+        <div id="voidPinWrap" style="display:none;">
+          <label class="mod-group-title" for="voidStaffPinInput" style="display:block;">🔐 Re-Enter Staff PIN to Authorize Void *</label>
+          <input type="password" id="voidStaffPinInput" class="customer-input" style="width:100%;text-align:center;font-size:17px;letter-spacing:2.5px;" placeholder="Enter Staff PIN" autocomplete="new-password" />
+        </div>
+
+        <div id="voidModalError" class="field-error-msg" style="display:none;margin-top:0;"></div>
       </div>
       <div class="modal-foot">
-        <button type="button" class="btn-secondary" id="abortCancelOrderBtn">Keep Order</button>
-        <button type="button" class="btn-primary" id="confirmCancelOrderBtn" style="background:var(--red);border-color:var(--red);">✕ Remove Order</button>
+        <button type="button" class="btn-secondary" id="abortCancelOrderBtn">Keep Sale Safe</button>
+        <button type="button" class="btn-primary" id="confirmCancelOrderBtn" style="background:var(--red);border-color:var(--red);">🚫 Void Sale</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- UNVOID / RESTORE VOIDED ORDER(S) MODAL (REQUIRES STAFF PIN RE-ENTRY) -->
+  <div class="modal-backdrop" id="unvoidOrderModal">
+    <div class="modal-box" style="max-width:500px;">
+      <div class="modal-head" style="background:var(--green);">
+        <h3 id="unvoidOrderModalTitle">↩ Unvoid &amp; Restore Sale</h3>
+        <button class="modal-close" id="closeUnvoidOrderModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div id="unvoidOrderSummaryBox" style="background:#f2fbf5;border:1.5px solid #b7dfc2;border-radius:12px;padding:12px 14px;font-size:13.5px;"></div>
+
+        <div>
+          <label class="mod-group-title" for="unvoidTargetStatusSelect" style="display:block;">Restore Order Status As</label>
+          <select id="unvoidTargetStatusSelect" class="customer-input" style="width:100%;">
+            <option value="completed">✅ Completed / Served (Counts in Daily Sales, stays out of prep queue)</option>
+            <option value="preparing">☕ Preparing (Counts in Daily Sales &amp; returns to Active Prep Queue)</option>
+          </select>
+        </div>
+
+        <form id="unvoidPinForm" style="display:flex;flex-direction:column;gap:8px;margin:0;">
+          <label class="mod-group-title" for="unvoidStaffPinInput" style="display:block;margin-bottom:0;">🔐 Re-Enter Staff PIN to Unvoid *</label>
+          <input type="password" id="unvoidStaffPinInput" class="customer-input" style="width:100%;text-align:center;font-size:18px;letter-spacing:2.5px;" placeholder="Enter Staff PIN to restore" autocomplete="new-password" />
+          <div style="font-size:12px;color:var(--text-muted);line-height:1.4;">
+            Restoring immediately adds the sale back to Daily Sales and updates Firebase Cloud &amp; Google Sheets.
+          </div>
+        </form>
+
+        <div id="unvoidModalError" class="field-error-msg" style="display:none;margin-top:0;"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary" id="cancelUnvoidOrderBtn">Cancel</button>
+        <button type="button" class="btn-primary" id="confirmUnvoidOrderBtn" style="background:var(--green);border-color:var(--green);">🔓 Verify PIN &amp; Unvoid</button>
       </div>
     </div>
   </div>
@@ -742,10 +814,10 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js?v=34"></script>
-  <script src="cloud-sync.js?v=34"></script>
-  <script src="menu-data.js?v=34"></script>
-  <script src="qrcode-gen.js?v=34"></script>
-  <script src="pos.js?v=34"></script>
+  <script src="firebase-config.js?v=35"></script>
+  <script src="cloud-sync.js?v=35"></script>
+  <script src="menu-data.js?v=35"></script>
+  <script src="qrcode-gen.js?v=35"></script>
+  <script src="pos.js?v=35"></script>
 </body>
 </html>

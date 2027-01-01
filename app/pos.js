@@ -1811,6 +1811,7 @@
 
   function renderCart() {
     const strip = document.getElementById("editingQrStrip");
+    const removeEditBtn = document.getElementById("removeEditingOrderBtn");
     if (editingQrOrder) {
       strip.style.display = "flex";
       if (isAlreadyPaidOrder(editingQrOrder)) {
@@ -1818,10 +1819,18 @@
           `✏️ Editing Order #${editingQrOrder.orderNumber || "-"} (${String(editingQrOrder.status || "").toUpperCase()})`;
         document.getElementById("editingQrLabel").textContent =
           `${editingQrOrder.customerName} • Previously Paid ${formatPHP(editingQrOrder.total)} (${editingQrOrder.paymentMethod || "Cash"})`;
+        if (removeEditBtn) {
+          removeEditBtn.textContent = "🚫 Void Sale";
+          removeEditBtn.title = "Void this paid sale (requires Staff PIN & reason)";
+        }
       } else {
         document.getElementById("editingStripTitle").textContent = "📲 Reviewing QR Order";
         document.getElementById("editingQrLabel").textContent =
           `${editingQrOrder.customerName} (${editingQrOrder.paymentMethod}${editingQrOrder.paymentRef ? " • Ref " + editingQrOrder.paymentRef : ""})`;
+        if (removeEditBtn) {
+          removeEditBtn.textContent = "✕ Decline QR";
+          removeEditBtn.title = "Decline this unpaid incoming QR order";
+        }
       }
     } else {
       strip.style.display = "none";
@@ -1930,8 +1939,14 @@
 
     const chargeBtn = document.getElementById("chargeBtn");
     if (cart.length === 0 && editingQrOrder) {
-      chargeBtn.disabled = false;
-      chargeBtn.textContent = "🗑 Remove / Cancel This Order";
+      if (isAlreadyPaidOrder(editingQrOrder)) {
+        // Safety: Never turn the primary Charge button into a Void trigger on an already-paid sale!
+        chargeBtn.disabled = true;
+        chargeBtn.textContent = "Add Item to Save Order";
+      } else {
+        chargeBtn.disabled = false;
+        chargeBtn.textContent = "✕ Decline Unpaid QR Order";
+      }
     } else {
       chargeBtn.disabled = cart.length === 0;
       if (cart.length === 0) {
@@ -2194,7 +2209,9 @@
 
   document.getElementById("chargeBtn").addEventListener("click", () => {
     if (cart.length === 0 && editingQrOrder) {
-      openCancelOrderModal(editingQrOrder.id);
+      if (!isAlreadyPaidOrder(editingQrOrder)) {
+        openCancelOrderModal(editingQrOrder.id);
+      }
       return;
     }
     openCheckoutModal("Cash");
@@ -2615,6 +2632,38 @@
     renderOrders();
   });
 
+  const completeAllActiveBtn = document.getElementById("completeAllActiveOrdersBtn");
+  if (completeAllActiveBtn) {
+    completeAllActiveBtn.addEventListener("click", async () => {
+      const activeList = orders.filter((o) => o.status === "preparing" || o.status === "ready");
+      if (activeList.length === 0) return;
+      const totalAmt = activeList.reduce((s, o) => s + (Number(o.total) || 0), 0);
+      const ok = confirm(
+        `Mark all ${activeList.length} active orders (${formatPHP(totalAmt)}) as Served & Completed?\n\n` +
+        `✓ Clears them from the Active Prep Queue\n` +
+        `✓ Keeps 100% of their sales in Daily Sales & Google Sheets`
+      );
+      if (!ok) return;
+      const nowIso = new Date().toISOString();
+      activeList.forEach((ord) => {
+        if (Array.isArray(ord.items)) {
+          ord.items.forEach((it) => {
+            const q = Math.max(1, Number(it.qty) || 1);
+            it.servedQty = q;
+            it.served = true;
+          });
+        }
+        ord.status = "completed";
+        ord.updatedAt = nowIso;
+      });
+      saveOrders();
+      renderOrders();
+      if (Cloud.isConfigured && staffUser && navigator.onLine) {
+        batchUpsertOrdersToCloud(activeList, true).catch(() => {});
+      }
+    });
+  }
+
   function renderOrders() {
     // 1. Render Incoming QR Orders Waiting for Verification
     const incoming = orders.filter((o) => o.status === "pending_verification");
@@ -2696,6 +2745,15 @@
     // 2. Render Active Preparing / Ready Queue
     const grid = document.getElementById("ordersGrid");
     const today = localDateStr(new Date());
+    const activePrepCount = orders.filter((o) => o.status === "preparing" || o.status === "ready").length;
+    if (completeAllActiveBtn) {
+      if (activePrepCount >= 2) {
+        completeAllActiveBtn.style.display = "inline-flex";
+        completeAllActiveBtn.textContent = `✅ Mark All ${activePrepCount} Active Served`;
+      } else {
+        completeAllActiveBtn.style.display = "none";
+      }
+    }
     const visible = orders.filter((o) => {
       if (o.status === "preparing" || o.status === "ready") return true;
       if (showCompletedOrders && o.status === "completed" && o.dateStr === today) return true;
@@ -2782,34 +2840,33 @@
         `;
       }).join("") + (o.takeoutFee > 0 ? `<div style="font-size:12.5px;color:var(--caramel-dark);font-weight:700;padding-top:2px;">📦 Takeout Boxes (${boxCount} × ₱${BOX_UNIT_PRICE}: +${formatPHP(o.takeoutFee)})</div>` : "");
 
+      // Safety: Never expose a 1-tap "Remove / Void" button on Active Prep Queue cards (prevents staff from voiding paid sales when clearing served orders!)
+      const olderDateBadge = o.dateStr && o.dateStr !== today ? ` • 📅 ${escapeHtml(o.dateStr)}` : "";
       let actionButtons = "";
       if (o.status === "preparing") {
         actionButtons = `
           <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
             <div style="display:flex;gap:6px;">
               <button class="btn-status btn-ready" data-oid="${o.id}" data-next="ready">🔔 Mark Ready</button>
-              <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed">✓ All Served</button>
+              <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed" title="Marks order completed & clears from active prep queue (keeps sale)">✓ Served &amp; Done</button>
             </div>
             <div style="display:flex;gap:6px;">
               <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
-              <button class="btn-secondary" style="min-height:38px;padding:6px 11px;font-size:12.5px;color:var(--red);border-color:#f1c2be;" data-cancelord="${o.id}" title="Remove / Void order">✕ Remove</button>
             </div>
           </div>`;
       } else if (o.status === "ready") {
         actionButtons = `
           <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
-            <button class="btn-status btn-complete" style="width:100%;" data-oid="${o.id}" data-next="completed">✅ Complete / All Served</button>
+            <button class="btn-status btn-complete" style="width:100%;" data-oid="${o.id}" data-next="completed" title="Marks order completed & clears from active prep queue (keeps sale)">✅ Complete &amp; Clear Queue</button>
             <div style="display:flex;gap:6px;">
               <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
-              <button class="btn-secondary" style="min-height:38px;padding:6px 11px;font-size:12.5px;color:var(--red);border-color:#f1c2be;" data-cancelord="${o.id}" title="Remove / Void order">✕ Remove</button>
             </div>
           </div>`;
       } else {
         actionButtons = `
           <div style="display:flex;gap:6px;width:100%;">
-            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-oid="${o.id}" data-next="preparing">↩ Reopen</button>
+            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-oid="${o.id}" data-next="preparing">↩ Reopen to Prep</button>
             <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit</button>
-            <button class="btn-secondary" style="min-height:38px;padding:6px 10px;font-size:12.5px;color:var(--red);border-color:#f1c2be;" data-cancelord="${o.id}" title="Remove / Void order">✕ Void</button>
           </div>`;
       }
 
@@ -2818,7 +2875,7 @@
           <div class="order-head">
             <div>
               <div class="order-customer">${qrBadge}${escapeHtml(o.customerName)}</div>
-              <div class="order-sub">#${o.orderNumber || "-"} • ${escapeHtml(o.orderType)}${escapeHtml(spotText)} • ${time} (${minsAgo}m ago)</div>
+              <div class="order-sub">#${o.orderNumber || "-"} • ${escapeHtml(o.orderType)}${escapeHtml(spotText)}${olderDateBadge} • ${time} (${minsAgo}m ago)</div>
             </div>
             <span class="pill ${o.status}">${o.status.toUpperCase()}</span>
           </div>
@@ -2956,6 +3013,34 @@
       : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">No sales recorded for this date yet.</td></tr>`;
 
     const allForDate = orders.filter((o) => o.dateStr === targetDate && o.status !== "pending_verification");
+    const voidedForDate = allForDate.filter((o) => o.status === "voided");
+    const recoveryBar = document.getElementById("voidedOrdersRecoveryBar");
+    if (recoveryBar) {
+      if (voidedForDate.length > 0) {
+        const voidedSum = voidedForDate.reduce((s, o) => s + (Number(o.total) || 0), 0);
+        const btnText = voidedForDate.length >= 2
+          ? `↩ Unvoid All ${voidedForDate.length} Orders (PIN)`
+          : `↩ Unvoid Order (PIN)`;
+        recoveryBar.style.display = "flex";
+        recoveryBar.innerHTML = `
+          <div style="font-size:13px;color:#7f1d1d;line-height:1.4;">
+            🚫 <strong>${voidedForDate.length} voided ${voidedForDate.length === 1 ? "order" : "orders"}</strong> on <strong>${escapeHtml(targetDate)}</strong>
+            (<strong>${formatPHP(voidedSum)}</strong> currently excluded from Total Sales).
+          </div>
+          <button type="button" class="btn-secondary btn-unvoid-row" id="unvoidAllForDateBtn" style="padding:7px 14px;font-size:13px;">${escapeHtml(btnText)}</button>
+        `;
+        const batchBtn = document.getElementById("unvoidAllForDateBtn");
+        if (batchBtn) {
+          batchBtn.addEventListener("click", () => {
+            openUnvoidOrderModal(voidedForDate.map((o) => o.id));
+          });
+        }
+      } else {
+        recoveryBar.style.display = "none";
+        recoveryBar.innerHTML = "";
+      }
+    }
+
     document.getElementById("transactionsBody").innerHTML = allForDate.length
       ? allForDate.map((o) => {
           const t = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -2964,23 +3049,27 @@
           const srcTag = o.source === "qr" ? "📲 " : "";
           const cNote = String(o.customerNote || "").trim();
           const cNoteHtml = cNote ? `<div class="sales-cust-note">📝 ${escapeHtml(cNote)}</div>` : "";
+          const vReason = voided && o.declineReason ? `<div style="font-size:11.5px;color:var(--red);font-weight:700;margin-top:2px;">🚫 ${escapeHtml(o.declineReason)}</div>` : "";
           const noteBtnLabel = cNote ? "📝 Edit Note" : "📝 + Note";
-          return `<tr style="${voided ? "opacity:0.45;" : ""}">
-            <td style="${voided ? "text-decoration:line-through;" : ""}">#${o.orderNumber || "-"} • ${t}</td>
+          return `<tr style="${voided ? "background:#fff9f9;" : ""}">
+            <td style="${voided ? "text-decoration:line-through;opacity:0.65;" : ""}">#${o.orderNumber || "-"} • ${t}</td>
             <td>
-              <strong style="${voided ? "text-decoration:line-through;" : ""}">${srcTag}${escapeHtml(o.customerName)}</strong>
+              <strong style="${voided ? "text-decoration:line-through;opacity:0.65;" : ""}">${srcTag}${escapeHtml(o.customerName)}</strong>
               <div style="font-size:11.5px;color:var(--text-muted);">${escapeHtml(o.orderType)}</div>
               ${cNoteHtml}
+              ${vReason}
             </td>
-            <td style="${voided ? "text-decoration:line-through;" : ""}">${escapeHtml(summary)}</td>
-            <td style="${voided ? "text-decoration:line-through;" : ""}">${escapeHtml(o.paymentMethod)}${o.paymentRef ? ` (${escapeHtml(o.paymentRef)})` : ""}</td>
-            <td style="${voided ? "text-decoration:line-through;" : ""}"><strong>${formatPHP(o.total)}</strong></td>
+            <td style="${voided ? "text-decoration:line-through;opacity:0.65;" : ""}">${escapeHtml(summary)}</td>
+            <td style="${voided ? "text-decoration:line-through;opacity:0.65;" : ""}">${escapeHtml(o.paymentMethod)}${o.paymentRef ? ` (${escapeHtml(o.paymentRef)})` : ""}</td>
+            <td style="${voided ? "text-decoration:line-through;opacity:0.65;" : ""}"><strong>${formatPHP(o.total)}</strong></td>
             <td>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                 <button class="btn-secondary" style="min-height:32px;padding:4px 9px;font-size:12px;" data-salesnote="${o.id}">${noteBtnLabel}</button>
-                ${voided ? `<span style="font-size:12px;font-weight:700;color:var(--red);">${escapeHtml(o.status)}</span>` : `
+                ${voided ? `
+                <span class="pill" style="background:var(--red-bg);color:var(--red);font-size:11px;padding:3px 8px;">${escapeHtml(String(o.status || "voided").toUpperCase())}</span>
+                <button class="btn-secondary btn-unvoid-row" data-unvoid="${o.id}" title="Restore this sale back to Daily Sales (Staff PIN required)">↩ Unvoid</button>` : `
                 <button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;" data-salesedit="${o.id}">✏️ Edit</button>
-                <button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--red);" data-void="${o.id}">Void</button>`}
+                <button class="btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--red);border-color:#f2c6c2;" data-void="${o.id}" title="Void paid sale (requires Staff PIN & reason)">🚫 Void Sale</button>`}
               </div>
             </td>
           </tr>`;
@@ -3005,82 +3094,366 @@
         openCancelOrderModal(btn.dataset.void);
       });
     });
+
+    document.querySelectorAll("button[data-unvoid]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openUnvoidOrderModal([btn.dataset.unvoid]);
+      });
+    });
   }
 
-  // Unified Remove / Cancel / Void Order Modal (Syncs immediately to Customer Phone & Google Sheets)
+  // =========================================================================
+  // HIGH-FRICTION VOID PAID SALE MODAL & PIN-PROTECTED UNVOID MODAL
+  // =========================================================================
   let pendingCancelOrderId = "";
+  let voidCooldownRemaining = 0;
+  let voidCooldownTimer = null;
+  let voidActionInFlight = false;
+
+  const UNPAID_QR_DECLINE_CHIPS = [
+    { label: "Cancelled at counter", reason: "Cancelled at counter" },
+    { label: "Item sold out", reason: "Item currently sold out — please pick another item" },
+    { label: "Customer changed order", reason: "Customer changed order" },
+    { label: "Duplicate QR order", reason: "Duplicate order" }
+  ];
+
+  const PAID_SALE_VOID_CHIPS = [
+    { label: "Duplicate / Wrong punch", reason: "Wrong punch / duplicate entry (no extra payment collected)" },
+    { label: "Refunded to customer", reason: "Order cancelled before prep — full payment refunded to customer" },
+    { label: "Payment not collected", reason: "Customer cancelled at counter — payment was not collected" }
+  ];
+
+  function countVoidedSalesOnDate(dateStr, excludeOrderId) {
+    if (!dateStr) return 0;
+    return orders.filter(
+      (o) => o && o.dateStr === dateStr && o.status === "voided" && o.id !== excludeOrderId
+    ).length;
+  }
+
+  function showVoidModalError(msg) {
+    const el = document.getElementById("voidModalError");
+    if (!el) return;
+    if (msg) {
+      el.textContent = "⚠️ " + msg;
+      el.style.display = "block";
+    } else {
+      el.textContent = "";
+      el.style.display = "none";
+    }
+  }
+
+  async function requireVerifiedStaffPin(pinValue) {
+    const clean = String(pinValue || "").trim();
+    if (!clean) {
+      throw new Error("Please re-enter your Staff PIN.");
+    }
+    if (Cloud && typeof Cloud.verifyStaffPin === "function") {
+      return Cloud.verifyStaffPin(clean);
+    }
+    if (IS_MOCK && clean.length >= 4) return true;
+    throw new Error("Staff PIN verification is unavailable — please reload or connect to Wi-Fi.");
+  }
+
+  function updateVoidConfirmBtnState() {
+    const btn = document.getElementById("confirmCancelOrderBtn");
+    const ord = orders.find((x) => x.id === pendingCancelOrderId);
+    if (!btn || !ord || voidActionInFlight) return;
+
+    if (ord.status === "pending_verification") {
+      btn.disabled = false;
+      btn.textContent = "✕ Decline Unpaid QR Order";
+      return;
+    }
+
+    if (voidCooldownRemaining > 0) {
+      btn.disabled = true;
+      btn.textContent = `⏳ Safety Lock (${voidCooldownRemaining}s)...`;
+      return;
+    }
+
+    const reasonVal = document.getElementById("cancelReasonInput").value.trim();
+    const moneyChecked = document.getElementById("voidConfirmMoneyCheckbox").checked;
+    const pinVal = document.getElementById("voidStaffPinInput").value.trim();
+    const sameDayVoids = countVoidedSalesOnDate(ord.dateStr, ord.id);
+    const massWordOk = sameDayVoids < 2 || document.getElementById("massVoidWordInput").value.trim() === "VOID";
+
+    const allReady = reasonVal.length >= 4 && moneyChecked && pinVal.length > 0 && massWordOk;
+    btn.disabled = !allReady;
+    btn.textContent = `🚫 Permanently Void Sale (-${formatPHP(ord.total)})`;
+  }
+
+  function renderCancelReasonChips(isUnpaidPending) {
+    const wrap = document.getElementById("cancelReasonChips");
+    if (!wrap) return;
+    const list = isUnpaidPending ? UNPAID_QR_DECLINE_CHIPS : PAID_SALE_VOID_CHIPS;
+    wrap.innerHTML = list
+      .map(
+        (c) =>
+          `<button type="button" class="cust-note-chip" data-creason="${escapeHtml(c.reason)}">${escapeHtml(c.label)}</button>`
+      )
+      .join("");
+    wrap.querySelectorAll("button[data-creason]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.getElementById("cancelReasonInput").value = chip.dataset.creason;
+        showVoidModalError("");
+        updateVoidConfirmBtnState();
+      });
+    });
+  }
 
   function openCancelOrderModal(orderId) {
     const ord = orders.find((x) => x.id === orderId);
     if (!ord) return;
     pendingCancelOrderId = ord.id;
+    voidActionInFlight = false;
+    if (voidCooldownTimer) {
+      clearInterval(voidCooldownTimer);
+      voidCooldownTimer = null;
+    }
+    showVoidModalError("");
 
     const isUnpaidPending = ord.status === "pending_verification";
     const numLabel = ord.orderNumber ? `#${ord.orderNumber}` : "Unpaid QR";
     const itemsPreview = (ord.items || []).map((i) => `${i.qty}x ${i.name}`).join(", ");
 
+    const headEl = document.getElementById("cancelOrderModalHead");
+    if (headEl) headEl.classList.toggle("danger-head", !isUnpaidPending);
+
     document.getElementById("cancelOrderModalTitle").textContent = isUnpaidPending
-      ? "✕ Remove Incoming QR Order"
-      : `✕ Cancel / Void Order ${numLabel}`;
+      ? "✕ Decline Unpaid Incoming QR Order"
+      : `🚫 Void Paid Sale ${numLabel} (PIN Required)`;
 
     document.getElementById("cancelOrderSummaryBox").innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <strong>${ord.source === "qr" ? "📲 " : ""}${escapeHtml(ord.customerName)} (${escapeHtml(numLabel)})</strong>
-        <strong style="color:var(--red);">${formatPHP(ord.total)}</strong>
+        <strong>${ord.source === "qr" ? "📲 " : ""}${escapeHtml(ord.customerName)} (${escapeHtml(numLabel)}) • ${escapeHtml(ord.paymentMethod || "Cash")}</strong>
+        <strong style="color:var(--red);font-size:15px;">${formatPHP(ord.total)}</strong>
       </div>
       <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${escapeHtml(itemsPreview)}</div>
     `;
+
+    const dangerBox = document.getElementById("voidDangerCallout");
+    const safeCompleteBtn = document.getElementById("markCompletedInsteadOfVoidBtn");
+    const massAlertBox = document.getElementById("massVoidAlertBox");
+    const massWordInp = document.getElementById("massVoidWordInput");
+    const checkWrap = document.getElementById("voidConfirmCheckWrap");
+    const checkInp = document.getElementById("voidConfirmMoneyCheckbox");
+    const checkTxt = document.getElementById("voidConfirmCheckText");
+    const pinWrap = document.getElementById("voidPinWrap");
+    const pinInp = document.getElementById("voidStaffPinInput");
+    const reasonLbl = document.getElementById("cancelReasonLabel");
+    const reasonInp = document.getElementById("cancelReasonInput");
+    const abortBtn = document.getElementById("abortCancelOrderBtn");
+
+    renderCancelReasonChips(isUnpaidPending);
+
+    if (isUnpaidPending) {
+      dangerBox.style.display = "none";
+      safeCompleteBtn.style.display = "none";
+      massAlertBox.style.display = "none";
+      checkWrap.style.display = "none";
+      pinWrap.style.display = "none";
+      reasonLbl.textContent = "Reason / Message (Shown on Customer's Phone)";
+      reasonInp.placeholder = "e.g. Cancelled at counter — please check with staff";
+      reasonInp.value = ord.declineReason || "Cancelled at counter";
+      abortBtn.textContent = "Keep QR Order";
+      voidCooldownRemaining = 0;
+    } else {
+      dangerBox.style.display = "flex";
+      document.getElementById("voidDangerAmount").textContent = formatPHP(ord.total);
+      if (ord.status === "preparing" || ord.status === "ready") {
+        safeCompleteBtn.style.display = "inline-flex";
+        safeCompleteBtn.textContent = `✅ Customer Paid — Mark Completed Instead (Keep ${formatPHP(ord.total)} Sale)`;
+      } else {
+        safeCompleteBtn.style.display = "none";
+      }
+
+      const sameDayVoids = countVoidedSalesOnDate(ord.dateStr, ord.id);
+      if (sameDayVoids >= 2) {
+        massAlertBox.style.display = "flex";
+        document.getElementById("massVoidCountLabel").textContent = String(sameDayVoids);
+        document.getElementById("massVoidDateLabel").textContent = ord.dateStr || "this date";
+        massWordInp.value = "";
+      } else {
+        massAlertBox.style.display = "none";
+        massWordInp.value = "";
+      }
+
+      checkWrap.style.display = "flex";
+      checkInp.checked = false;
+      checkTxt.textContent = `I confirm ${formatPHP(ord.total)} was NOT collected (or was refunded to ${ord.customerName || "the customer"}) and must be deducted from Daily Sales.`;
+
+      pinWrap.style.display = "block";
+      pinInp.value = "";
+
+      reasonLbl.textContent = "Mandatory Void Reason * (Not pre-filled — select or type)";
+      reasonInp.placeholder = "Required: why is this paid sale being voided?";
+      reasonInp.value = ""; // Never pre-fill reason on a paid sale void!
+      abortBtn.textContent = "Keep Sale Safe";
+
+      // 3-second mandatory safety lock prevents accidental double-tap / muscle-memory voids
+      voidCooldownRemaining = 3;
+      voidCooldownTimer = setInterval(() => {
+        voidCooldownRemaining = Math.max(0, voidCooldownRemaining - 1);
+        if (voidCooldownRemaining <= 0 && voidCooldownTimer) {
+          clearInterval(voidCooldownTimer);
+          voidCooldownTimer = null;
+        }
+        updateVoidConfirmBtnState();
+      }, 1000);
+    }
 
     const qrHint = document.getElementById("cancelOrderQrHint");
     if (ord.source === "qr") {
       qrHint.style.display = "block";
       qrHint.innerHTML = Cloud.isConfigured && !staffUser
-        ? `⚠️ <strong style="color:var(--red);">Staff PIN is currently locked!</strong> Unlock Staff PIN first so the customer's phone receives this cancellation.`
-        : `📲 <strong>Customer Phone Notification:</strong> Their phone screen will immediately turn red and show this order was removed with your reason below.`;
+        ? `⚠️ <strong style="color:var(--red);">Staff PIN is currently locked!</strong> Entering your Staff PIN below will also unlock Cloud Sync and notify the customer's phone.`
+        : `📲 <strong>Customer Phone Notification:</strong> Their phone screen will immediately update to show this order was cancelled with your reason below.`;
     } else {
       qrHint.style.display = "none";
     }
 
-    const inp = document.getElementById("cancelReasonInput");
-    inp.value = ord.declineReason || "Cancelled at counter";
-    document.getElementById("confirmCancelOrderBtn").textContent = isUnpaidPending
-      ? "✕ Remove QR Order"
-      : "✕ Confirm Void / Remove";
+    updateVoidConfirmBtnState();
     document.getElementById("cancelOrderModal").classList.add("open");
   }
 
   function closeCancelOrderModalFn() {
+    if (voidCooldownTimer) {
+      clearInterval(voidCooldownTimer);
+      voidCooldownTimer = null;
+    }
+    voidCooldownRemaining = 0;
+    voidActionInFlight = false;
     document.getElementById("cancelOrderModal").classList.remove("open");
+    document.getElementById("voidStaffPinInput").value = "";
+    document.getElementById("massVoidWordInput").value = "";
+    document.getElementById("voidConfirmMoneyCheckbox").checked = false;
+    showVoidModalError("");
     pendingCancelOrderId = "";
   }
 
   document.getElementById("closeCancelOrderModal").addEventListener("click", closeCancelOrderModalFn);
   document.getElementById("abortCancelOrderBtn").addEventListener("click", closeCancelOrderModalFn);
 
-  document.querySelectorAll("#cancelReasonChips button[data-creason]").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.getElementById("cancelReasonInput").value = chip.dataset.creason;
-    });
+  ["cancelReasonInput", "voidStaffPinInput", "massVoidWordInput"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener("input", () => {
+        showVoidModalError("");
+        updateVoidConfirmBtnState();
+      });
+    }
+  });
+  document.getElementById("voidConfirmMoneyCheckbox").addEventListener("change", () => {
+    showVoidModalError("");
+    updateVoidConfirmBtnState();
   });
 
-  document.getElementById("confirmCancelOrderBtn").addEventListener("click", async () => {
+  // 1-Tap Safe Escape Hatch inside Void Modal: Mark active order Completed instead of Voiding!
+  document.getElementById("markCompletedInsteadOfVoidBtn").addEventListener("click", async () => {
     const ord = orders.find((x) => x.id === pendingCancelOrderId);
     if (!ord) {
       closeCancelOrderModalFn();
       return;
     }
+    if (Array.isArray(ord.items)) {
+      ord.items.forEach((it) => {
+        const q = Math.max(1, Number(it.qty) || 1);
+        it.servedQty = q;
+        it.served = true;
+      });
+    }
+    ord.status = "completed";
+    ord.updatedAt = new Date().toISOString();
+    if (editingQrOrder && editingQrOrder.id === ord.id) {
+      editingQrOrder = null;
+      cart = [];
+      takeoutBoxes = 0;
+      takeoutBoxesManual = false;
+      document.getElementById("customerNameInput").value = "";
+      document.getElementById("discountSelect").value = "none";
+      document.getElementById("customDiscountRow").style.display = "none";
+      renderCart();
+    }
+    saveOrders();
+    renderOrders();
+    renderSales();
+    if (Cloud.isConfigured && staffUser && navigator.onLine) {
+      Cloud.upsertOrder(ord).catch(() => {});
+    }
+    closeCancelOrderModalFn();
+  });
+
+  document.getElementById("confirmCancelOrderBtn").addEventListener("click", async () => {
+    const targetOrderId = pendingCancelOrderId;
+    const initialOrd = orders.find((x) => x.id === targetOrderId);
+    if (!initialOrd) {
+      closeCancelOrderModalFn();
+      return;
+    }
+    if (voidActionInFlight) return;
 
     const btn = document.getElementById("confirmCancelOrderBtn");
-    const reasonText = document.getElementById("cancelReasonInput").value.trim() || "Cancelled at counter — please check with staff.";
+    const isUnpaidPending = initialOrd.status === "pending_verification";
+    const rawReason = document.getElementById("cancelReasonInput").value.trim();
+
+    if (!isUnpaidPending) {
+      if (voidCooldownRemaining > 0) return;
+      if (rawReason.length < 4) {
+        showVoidModalError("Please select or enter a clear reason (at least 4 characters) explaining why this paid sale is being voided.");
+        document.getElementById("cancelReasonInput").focus();
+        return;
+      }
+      if (!document.getElementById("voidConfirmMoneyCheckbox").checked) {
+        showVoidModalError("Please check the confirmation box verifying the money was refunded or never collected.");
+        return;
+      }
+      const sameDayVoids = countVoidedSalesOnDate(initialOrd.dateStr, initialOrd.id);
+      if (sameDayVoids >= 2 && document.getElementById("massVoidWordInput").value.trim() !== "VOID") {
+        showVoidModalError("Multiple sales were already voided on this date. Type VOID in capital letters to confirm.");
+        document.getElementById("massVoidWordInput").focus();
+        return;
+      }
+      const pinVal = document.getElementById("voidStaffPinInput").value.trim();
+      if (!pinVal) {
+        showVoidModalError("Please re-enter your Staff PIN to authorize voiding this sale.");
+        document.getElementById("voidStaffPinInput").focus();
+        return;
+      }
+
+      voidActionInFlight = true;
+      btn.disabled = true;
+      btn.textContent = "🔐 Verifying PIN...";
+      try {
+        await requireVerifiedStaffPin(pinVal);
+      } catch (pinErr) {
+        voidActionInFlight = false;
+        document.getElementById("voidStaffPinInput").value = "";
+        showVoidModalError(pinErr && pinErr.message ? pinErr.message : "Incorrect Staff PIN.");
+        updateVoidConfirmBtnState();
+        document.getElementById("voidStaffPinInput").focus();
+        return;
+      }
+    }
+
+    // Re-lookup live order object after async PIN check (safe even if PIN check also signed tablet into Cloud Sync)
+    const ord = orders.find((x) => x.id === targetOrderId);
+    if (!ord) {
+      closeCancelOrderModalFn();
+      return;
+    }
+
+    const reasonText = rawReason || "Cancelled at counter — please check with staff.";
     const nowIso = new Date().toISOString();
 
+    if (ord.status !== "pending_verification" && ord.status !== "voided" && ord.status !== "declined") {
+      ord.prevStatusBeforeVoid = ord.status;
+    }
     // Unpaid incoming QR orders become "declined" (ignored in Sales ledger); paid/active orders become "voided" (tracked in Sales/Sheets)
-    ord.status = ord.status === "pending_verification" ? "declined" : "voided";
+    ord.status = isUnpaidPending ? "declined" : "voided";
     ord.declineReason = reasonText;
     ord.cancelledAt = nowIso;
     ord.updatedAt = nowIso;
 
-    // If this order was currently open in the Register editor, clear the Register editor cleanly too!
     if (editingQrOrder && editingQrOrder.id === ord.id) {
       editingQrOrder = null;
       cart = [];
@@ -3096,16 +3469,191 @@
     renderOrders();
     renderSales();
 
-    if (Cloud.isConfigured && staffUser && navigator.onLine) {
+    const authedNow = Boolean(staffUser || (Cloud.auth && Cloud.auth.currentUser));
+    if (Cloud.isConfigured && authedNow && navigator.onLine) {
+      voidActionInFlight = true;
       btn.disabled = true;
-      btn.textContent = "📡 Notifying...";
+      btn.textContent = "📡 Syncing...";
       try {
         await Cloud.upsertOrder(ord);
       } catch (e) {}
-      btn.disabled = false;
     }
 
     closeCancelOrderModalFn();
+  });
+
+  // PIN-Protected Unvoid / Restore Sale(s) Modal (Supports single order OR batch daily recovery)
+  let pendingUnvoidOrderIds = [];
+  let unvoidActionInFlight = false;
+
+  function showUnvoidModalError(msg) {
+    const el = document.getElementById("unvoidModalError");
+    if (!el) return;
+    if (msg) {
+      el.textContent = "⚠️ " + msg;
+      el.style.display = "block";
+    } else {
+      el.textContent = "";
+      el.style.display = "none";
+    }
+  }
+
+  function openUnvoidOrderModal(orderIdList) {
+    const rawIds = Array.isArray(orderIdList) ? orderIdList : [orderIdList];
+    const targets = rawIds
+      .map((id) => orders.find((x) => x && x.id === id))
+      .filter((o) => o && (o.status === "voided" || o.status === "declined"));
+    if (targets.length === 0) return;
+
+    pendingUnvoidOrderIds = targets.map((o) => o.id);
+    unvoidActionInFlight = false;
+    showUnvoidModalError("");
+
+    const totalRestored = targets.reduce((s, o) => s + (Number(o.total) || 0), 0);
+    const titleEl = document.getElementById("unvoidOrderModalTitle");
+    const summaryEl = document.getElementById("unvoidOrderSummaryBox");
+    const statusSelect = document.getElementById("unvoidTargetStatusSelect");
+    const pinInp = document.getElementById("unvoidStaffPinInput");
+    const confirmBtn = document.getElementById("confirmUnvoidOrderBtn");
+
+    statusSelect.value = "completed";
+    pinInp.value = "";
+    confirmBtn.disabled = false;
+
+    if (targets.length === 1) {
+      const ord = targets[0];
+      const numLabel = ord.orderNumber ? `#${ord.orderNumber}` : "Order";
+      const itemsPreview = (ord.items || []).map((i) => `${i.qty}x ${i.name}`).join(", ");
+      const reasonLine = ord.declineReason
+        ? `<div style="font-size:12px;color:var(--red);margin-top:5px;">Previous void reason: <em>${escapeHtml(ord.declineReason)}</em></div>`
+        : "";
+      titleEl.textContent = `↩ Unvoid Order ${numLabel} (PIN Required)`;
+      summaryEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong>${ord.source === "qr" ? "📲 " : ""}${escapeHtml(ord.customerName)} (${escapeHtml(numLabel)}) • ${escapeHtml(ord.paymentMethod || "Cash")}</strong>
+          <strong style="color:var(--green);font-size:15.5px;">+${formatPHP(totalRestored)}</strong>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">${escapeHtml(itemsPreview)}</div>
+        ${reasonLine}
+      `;
+      confirmBtn.textContent = `🔓 Verify PIN & Unvoid (+${formatPHP(totalRestored)})`;
+    } else {
+      const dateLbl = targets[0].dateStr || "selected date";
+      const previewRows = targets
+        .map((o) => {
+          const t = new Date(o.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          return `<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px dashed #cce5d3;font-size:12.5px;">
+            <span><strong>#${o.orderNumber || "-"}</strong> • ${escapeHtml(o.customerName)} <span style="color:var(--text-muted);">(${t})</span></span>
+            <strong>${formatPHP(o.total)}</strong>
+          </div>`;
+        })
+        .join("");
+      titleEl.textContent = `↩ Unvoid All ${targets.length} Orders (PIN Required)`;
+      summaryEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+          <strong>Restoring ${targets.length} voided orders (${escapeHtml(dateLbl)})</strong>
+          <strong style="color:var(--green);font-size:16px;">+${formatPHP(totalRestored)}</strong>
+        </div>
+        <div style="max-height:140px;overflow-y:auto;padding-right:4px;">${previewRows}</div>
+      `;
+      confirmBtn.textContent = `🔓 Verify PIN & Unvoid All ${targets.length} (+${formatPHP(totalRestored)})`;
+    }
+
+    document.getElementById("unvoidOrderModal").classList.add("open");
+    setTimeout(() => pinInp.focus(), 70);
+  }
+
+  function closeUnvoidOrderModalFn() {
+    unvoidActionInFlight = false;
+    pendingUnvoidOrderIds = [];
+    document.getElementById("unvoidOrderModal").classList.remove("open");
+    document.getElementById("unvoidStaffPinInput").value = "";
+    showUnvoidModalError("");
+  }
+
+  async function executeUnvoidWithPin() {
+    if (unvoidActionInFlight || pendingUnvoidOrderIds.length === 0) return;
+    const targetIds = pendingUnvoidOrderIds.slice();
+    const pinInp = document.getElementById("unvoidStaffPinInput");
+    const pinVal = pinInp.value.trim();
+    const nextStatus = document.getElementById("unvoidTargetStatusSelect").value === "preparing" ? "preparing" : "completed";
+    const btn = document.getElementById("confirmUnvoidOrderBtn");
+
+    if (!pinVal) {
+      showUnvoidModalError("Please re-enter your Staff PIN to unvoid.");
+      pinInp.focus();
+      return;
+    }
+
+    const origLabel = btn.textContent;
+    unvoidActionInFlight = true;
+    btn.disabled = true;
+    btn.textContent = "🔐 Verifying PIN...";
+
+    try {
+      await requireVerifiedStaffPin(pinVal);
+    } catch (pinErr) {
+      unvoidActionInFlight = false;
+      btn.disabled = false;
+      btn.textContent = origLabel;
+      pinInp.value = "";
+      showUnvoidModalError(pinErr && pinErr.message ? pinErr.message : "Incorrect Staff PIN.");
+      pinInp.focus();
+      return;
+    }
+
+    // Re-lookup live order references after async PIN verification (also safe if PIN verification unlocked Cloud Sync!)
+    const nowIso = new Date().toISOString();
+    const restoredList = [];
+    targetIds.forEach((id) => {
+      const ord = orders.find((x) => x && x.id === id);
+      if (!ord || (ord.status !== "voided" && ord.status !== "declined")) return;
+      if (!ord.orderNumber) {
+        ord.orderNumber = nextOrderNumber();
+      }
+      if (ord.paymentMethod === "Pay at Counter") {
+        ord.paymentMethod = "Cash";
+      }
+      ord.status = nextStatus;
+      if (nextStatus === "completed" && Array.isArray(ord.items)) {
+        ord.items.forEach((it) => {
+          const q = Math.max(1, Number(it.qty) || 1);
+          it.servedQty = q;
+          it.served = true;
+        });
+      }
+      ord.declineReason = "";
+      ord.cancelledAt = "";
+      ord.unvoidedAt = nowIso;
+      ord.updatedAt = nowIso;
+      restoredList.push(ord);
+    });
+
+    saveOrders();
+    renderSales();
+    renderOrders();
+
+    const authedNow = Boolean(staffUser || (Cloud.auth && Cloud.auth.currentUser));
+    if (restoredList.length > 0 && Cloud.isConfigured && authedNow && navigator.onLine) {
+      btn.textContent = `☁️ Syncing ${restoredList.length}...`;
+      try {
+        await batchUpsertOrdersToCloud(restoredList, true);
+      } catch (e) {}
+    }
+    if (restoredList.length > 0 && sheetsConfig.webhookUrl && navigator.onLine) {
+      syncOrdersToGoogleSheet(false).catch(() => {});
+    }
+
+    closeUnvoidOrderModalFn();
+  }
+
+  document.getElementById("closeUnvoidOrderModal").addEventListener("click", closeUnvoidOrderModalFn);
+  document.getElementById("cancelUnvoidOrderBtn").addEventListener("click", closeUnvoidOrderModalFn);
+  document.getElementById("confirmUnvoidOrderBtn").addEventListener("click", executeUnvoidWithPin);
+  document.getElementById("unvoidStaffPinInput").addEventListener("input", () => showUnvoidModalError(""));
+  document.getElementById("unvoidPinForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    executeUnvoidWithPin();
   });
 
   document.getElementById("exportCsvBtn").addEventListener("click", () => {

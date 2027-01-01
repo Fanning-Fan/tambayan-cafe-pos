@@ -1,4 +1,4 @@
-const CACHE_NAME = "tambayan-pos-v34";
+const CACHE_NAME = "tambayan-pos-v35";
 const ASSETS = [
   "./",
   "./index.html",

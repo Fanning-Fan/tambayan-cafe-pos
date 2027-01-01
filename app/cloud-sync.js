@@ -112,6 +112,46 @@
     });
   }
 
+  // Local salted hash cache so Staff PIN re-verification (Void / Unvoid) keeps working during brief Wi-Fi drops
+  const PIN_HASH_KEY = "tambayan_staff_pin_hash_v1";
+
+  async function computeSaltedPinHash(cleanPin) {
+    const payload = "tambayan_staff_pin_v1::" + cleanPin;
+    if (window.crypto && window.crypto.subtle && typeof TextEncoder !== "undefined") {
+      try {
+        const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
+        return "sha256:" + Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+      } catch (e) {}
+    }
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < payload.length; i++) {
+      const c = payload.charCodeAt(i);
+      h1 ^= c;
+      h1 = Math.imul(h1, 0x01000193) >>> 0;
+      h2 ^= c + i;
+      h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+    }
+    return "fnv:" + h1.toString(16).padStart(8, "0") + h2.toString(16).padStart(8, "0");
+  }
+
+  async function cacheVerifiedPinHash(cleanPin) {
+    try {
+      const digest = await computeSaltedPinHash(cleanPin);
+      localStorage.setItem(PIN_HASH_KEY, digest);
+    } catch (e) {}
+  }
+
+  async function verifyAgainstCachedPinHash(cleanPin) {
+    let saved = "";
+    try {
+      saved = localStorage.getItem(PIN_HASH_KEY) || "";
+    } catch (e) {}
+    if (!saved) return null;
+    const candidate = await computeSaltedPinHash(cleanPin);
+    return candidate === saved;
+  }
+
   // Generate unguessable order ID so public customers can read their own ticket without listing others
   function generateSecureOrderId() {
     const arr = new Uint8Array(8);
@@ -143,8 +183,62 @@
 
     async signInStaffWithPin(pin) {
       if (!auth) throw new Error("Firebase is not configured yet.");
+      const cleanPin = String(pin || "").trim();
       const email = window.TAMBAYAN_STAFF_EMAIL || "staff@tambayan.cafe";
-      return auth.signInWithEmailAndPassword(email, String(pin).trim());
+      const res = await auth.signInWithEmailAndPassword(email, cleanPin);
+      await cacheVerifiedPinHash(cleanPin);
+      return res;
+    },
+
+    // Always re-verifies the Staff PIN fresh (even if tablet is already unlocked) for high-risk Void / Unvoid actions
+    async verifyStaffPin(pin) {
+      const cleanPin = String(pin || "").trim();
+      if (!cleanPin) {
+        throw new Error("Please enter your Staff PIN.");
+      }
+
+      if (isMockPreview) {
+        const cachedMatch = await verifyAgainstCachedPinHash(cleanPin);
+        if (cachedMatch === false) throw new Error("Incorrect Staff PIN.");
+        if (cleanPin.length < 4) throw new Error("Incorrect Staff PIN.");
+        return true;
+      }
+
+      const canTryOnline = Boolean(auth) && (typeof navigator === "undefined" || navigator.onLine !== false);
+      if (canTryOnline) {
+        const email = window.TAMBAYAN_STAFF_EMAIL || "staff@tambayan.cafe";
+        try {
+          if (
+            auth.currentUser &&
+            window.firebase &&
+            window.firebase.auth &&
+            window.firebase.auth.EmailAuthProvider
+          ) {
+            const cred = window.firebase.auth.EmailAuthProvider.credential(email, cleanPin);
+            await auth.currentUser.reauthenticateWithCredential(cred);
+          } else {
+            await auth.signInWithEmailAndPassword(email, cleanPin);
+          }
+          await cacheVerifiedPinHash(cleanPin);
+          return true;
+        } catch (err) {
+          const code = String((err && err.code) || "");
+          const msg = String((err && err.message) || "");
+          const isNetworkErr = code === "auth/network-request-failed" || /network|fetch|timeout/i.test(msg);
+          if (!isNetworkErr) {
+            if (code === "auth/too-many-requests") {
+              throw new Error("Too many incorrect PIN attempts. Please wait a minute and try again.");
+            }
+            throw new Error("Incorrect Staff PIN.");
+          }
+          // Fall through to cached offline hash verification if Wi-Fi packet dropped mid-request
+        }
+      }
+
+      const offlineMatch = await verifyAgainstCachedPinHash(cleanPin);
+      if (offlineMatch === true) return true;
+      if (offlineMatch === false) throw new Error("Incorrect Staff PIN.");
+      throw new Error("Connect to Wi-Fi once to verify your Staff PIN on this device.");
     },
 
     async signOutStaff() {
