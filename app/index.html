@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=35" />
+  <link rel="stylesheet" href="styles.css?v=36" />
 </head>
 <body>
   <!-- STAFF PIN LOCK OVERLAY (Active when Firebase is configured & device is not unlocked) -->
@@ -24,14 +24,17 @@
         Staff Access Only — Enter your Staff PIN to unlock this tablet.
       </div>
       <form id="staffLoginForm" style="display:flex;flex-direction:column;gap:10px;">
-        <input type="password" id="staffPinInput" class="customer-input" placeholder="Staff PIN / Password" autocomplete="current-password" style="text-align:center;font-size:18px;letter-spacing:3px;" required />
-        <div id="staffLoginError" style="display:none;color:var(--red);font-size:12.5px;font-weight:700;"></div>
+        <div style="position:relative;display:flex;align-items:center;">
+          <input type="password" id="staffPinInput" class="customer-input" placeholder="Staff PIN (e.g. 6 digits)" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;text-align:center;font-size:18px;letter-spacing:3px;padding-right:44px;" required />
+          <button type="button" id="toggleStaffPinVisBtn" data-togglepin="staffPinInput" title="Show or hide typed PIN" style="position:absolute;right:8px;border:none;background:transparent;font-size:17px;cursor:pointer;padding:6px;opacity:0.72;">👁</button>
+        </div>
+        <div id="staffLoginError" style="display:none;color:var(--red);font-size:12.5px;font-weight:700;line-height:1.4;"></div>
         <button type="submit" class="btn-primary" id="staffUnlockBtn">🔓 Unlock POS</button>
       </form>
       <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--text-muted);">
         Customer looking for our menu?<br />
         <a href="menu.html" style="color:var(--caramel-dark);font-weight:800;text-decoration:none;display:inline-block;margin-top:4px;">📖 Open Digital Menu &rarr;</a>
-        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.35</button></div>
+        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.36</button></div>
       </div>
     </div>
   </div>
@@ -43,7 +46,7 @@
         <div class="brand-logo">☕</div>
         <div>
           <div class="brand-title">TAMBAYAN CAFE</div>
-          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.35</button></div>
+          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.36</button></div>
         </div>
       </div>
 
@@ -760,7 +763,10 @@
 
         <div id="voidPinWrap" style="display:none;">
           <label class="mod-group-title" for="voidStaffPinInput" style="display:block;">🔐 Re-Enter Staff PIN to Authorize Void *</label>
-          <input type="password" id="voidStaffPinInput" class="customer-input" style="width:100%;text-align:center;font-size:17px;letter-spacing:2.5px;" placeholder="Enter Staff PIN" autocomplete="new-password" />
+          <div style="position:relative;display:flex;align-items:center;">
+            <input type="password" id="voidStaffPinInput" class="customer-input" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;text-align:center;font-size:17px;letter-spacing:2.5px;padding-right:44px;" placeholder="Enter Staff PIN" autocomplete="new-password" />
+            <button type="button" data-togglepin="voidStaffPinInput" title="Show or hide typed PIN" style="position:absolute;right:8px;border:none;background:transparent;font-size:17px;cursor:pointer;padding:6px;opacity:0.72;">👁</button>
+          </div>
         </div>
 
         <div id="voidModalError" class="field-error-msg" style="display:none;margin-top:0;"></div>
@@ -792,7 +798,10 @@
 
         <form id="unvoidPinForm" style="display:flex;flex-direction:column;gap:8px;margin:0;">
           <label class="mod-group-title" for="unvoidStaffPinInput" style="display:block;margin-bottom:0;">🔐 Re-Enter Staff PIN to Unvoid *</label>
-          <input type="password" id="unvoidStaffPinInput" class="customer-input" style="width:100%;text-align:center;font-size:18px;letter-spacing:2.5px;" placeholder="Enter Staff PIN to restore" autocomplete="new-password" />
+          <div style="position:relative;display:flex;align-items:center;">
+            <input type="password" id="unvoidStaffPinInput" class="customer-input" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;text-align:center;font-size:18px;letter-spacing:2.5px;padding-right:44px;" placeholder="Enter Staff PIN to restore" autocomplete="new-password" />
+            <button type="button" data-togglepin="unvoidStaffPinInput" title="Show or hide typed PIN" style="position:absolute;right:8px;border:none;background:transparent;font-size:17px;cursor:pointer;padding:6px;opacity:0.72;">👁</button>
+          </div>
           <div style="font-size:12px;color:var(--text-muted);line-height:1.4;">
             Restoring immediately adds the sale back to Daily Sales and updates Firebase Cloud &amp; Google Sheets.
           </div>
@@ -814,10 +823,10 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js?v=35"></script>
-  <script src="cloud-sync.js?v=35"></script>
-  <script src="menu-data.js?v=35"></script>
-  <script src="qrcode-gen.js?v=35"></script>
-  <script src="pos.js?v=35"></script>
+  <script src="firebase-config.js?v=36"></script>
+  <script src="cloud-sync.js?v=36"></script>
+  <script src="menu-data.js?v=36"></script>
+  <script src="qrcode-gen.js?v=36"></script>
+  <script src="pos.js?v=36"></script>
 </body>
 </html>

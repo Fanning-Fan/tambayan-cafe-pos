@@ -15,12 +15,31 @@
   let app = null;
   let auth = null;
   let db = null;
+  let authListenerAttached = false;
+  const authSubscribers = [];
   const isCustomerMenuPage = /\/menu\.html$/i.test(window.location.pathname || "");
+
+  function notifyAuthSubscribers(userObj) {
+    authSubscribers.slice().forEach((cb) => {
+      try {
+        cb(userObj || null);
+      } catch (e) {}
+    });
+  }
+
+  function attachNativeAuthListener() {
+    if (!auth || authListenerAttached) return;
+    authListenerAttached = true;
+    auth.onAuthStateChanged((user) => {
+      notifyAuthSubscribers(user || null);
+    });
+  }
 
   if (isConfigured) {
     try {
       app = window.firebase.apps.length ? window.firebase.app() : window.firebase.initializeApp(cfg);
       auth = typeof window.firebase.auth === "function" ? window.firebase.auth() : null;
+      if (auth) attachNativeAuthListener();
       db = window.firebase.firestore();
       // Auto-detect long polling so Philippine mobile data carriers (Smart/GOMO/Globe NATs) never hang WebChannel
       try {
@@ -34,6 +53,145 @@
     } catch (err) {
       console.warn("Firebase init warning:", err);
     }
+  }
+
+  // Dynamically recover firebase-auth-compat.js if slow Wi-Fi or a Service Worker update missed it on initial boot
+  function ensureAuthSdkReady() {
+    if (auth) return Promise.resolve(auth);
+    if (!isConfigured || !window.firebase) return Promise.resolve(null);
+    if (typeof window.firebase.auth === "function") {
+      try {
+        if (!app) {
+          app = window.firebase.apps.length ? window.firebase.app() : window.firebase.initializeApp(cfg);
+        }
+        auth = window.firebase.auth();
+        if (window.TambayanCloud) window.TambayanCloud.auth = auth;
+        attachNativeAuthListener();
+        return Promise.resolve(auth);
+      } catch (e) {}
+    }
+    return new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js";
+      const done = () => {
+        try {
+          if (window.firebase && typeof window.firebase.auth === "function") {
+            if (!app) {
+              app = window.firebase.apps.length ? window.firebase.app() : window.firebase.initializeApp(cfg);
+            }
+            auth = window.firebase.auth();
+            if (window.TambayanCloud) window.TambayanCloud.auth = auth;
+            attachNativeAuthListener();
+          }
+        } catch (e) {}
+        resolve(auth);
+      };
+      s.onload = done;
+      s.onerror = () => resolve(null);
+      setTimeout(() => resolve(auth), 6000);
+      document.head.appendChild(s);
+    });
+  }
+
+  function classifyAuthError(err, charCount) {
+    const code = String((err && err.code) || "");
+    const msg = String((err && err.message) || "");
+    if (
+      code === "auth/wrong-password" ||
+      code === "auth/invalid-credential" ||
+      code === "auth/invalid-login-credentials" ||
+      /INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/i.test(msg)
+    ) {
+      const lenHint = typeof charCount === "number" ? ` (${charCount} chars entered — tap 👁 to check)` : "";
+      const e = new Error(`Incorrect Staff PIN${lenHint}.`);
+      e.code = code || "auth/invalid-credential";
+      e.isWrongPin = true;
+      return e;
+    }
+    if (code === "auth/too-many-requests" || /TOO_MANY_ATTEMPTS_TRY_LATER/i.test(msg)) {
+      const e = new Error("Too many attempts — Firebase temporarily paused sign-in. Wait 1–2 minutes and try again.");
+      e.code = "auth/too-many-requests";
+      e.isRateLimit = true;
+      return e;
+    }
+    if (
+      code === "auth/network-request-failed" ||
+      (typeof navigator !== "undefined" && navigator.onLine === false) ||
+      /network|Failed to fetch|Load failed|NetworkError/i.test(msg)
+    ) {
+      const e = new Error("Tablet cannot reach Firebase Auth right now (check tablet Wi-Fi / internet connection).");
+      e.code = "auth/network-request-failed";
+      e.isNetwork = true;
+      return e;
+    }
+    const e = new Error(`Sign-in error (${code || msg || "unknown"}). Try reloading the page.`);
+    e.code = code || "auth/unknown";
+    return e;
+  }
+
+  // Sign in with automatic fallback from IndexedDB (LOCAL) -> SESSION -> NONE when iPad/Android PWA IndexedDB is locked
+  async function signInWithPersistenceFallback(authInst, email, cleanPin) {
+    try {
+      return await authInst.signInWithEmailAndPassword(email, cleanPin);
+    } catch (firstErr) {
+      const classified = classifyAuthError(firstErr, cleanPin.length);
+      if (classified.isWrongPin || classified.isRateLimit || classified.isNetwork) {
+        throw classified;
+      }
+      // Likely IndexedDB (firebaseLocalStorageDb) corruption/lock on iPad Safari or Android PWA — fallback to SESSION / NONE
+      const Persistence =
+        window.firebase &&
+        window.firebase.auth &&
+        window.firebase.auth.Auth &&
+        window.firebase.auth.Auth.Persistence;
+      if (Persistence) {
+        for (const mode of [Persistence.SESSION, Persistence.NONE]) {
+          if (!mode) continue;
+          try {
+            await authInst.setPersistence(mode);
+            const res = await authInst.signInWithEmailAndPassword(email, cleanPin);
+            if (res && res.user) notifyAuthSubscribers(res.user);
+            return res;
+          } catch (retryErr) {
+            const retryClass = classifyAuthError(retryErr, cleanPin.length);
+            if (retryClass.isWrongPin || retryClass.isRateLimit || retryClass.isNetwork) {
+              throw retryClass;
+            }
+          }
+        }
+      }
+      throw classified;
+    }
+  }
+
+  // Direct REST verification fallback if Firebase Auth JS SDK script was blocked by ISP/cache
+  async function verifyPinViaIdentityToolkitRest(email, cleanPin) {
+    if (!cfg || !cfg.apiKey || typeof fetch !== "function") {
+      throw new Error("Firebase Auth SDK did not load — check Wi-Fi and tap the version badge to reload.");
+    }
+    let res;
+    try {
+      res = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(cfg.apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password: cleanPin, returnSecureToken: true })
+        }
+      );
+    } catch (netErr) {
+      throw classifyAuthError({ code: "auth/network-request-failed", message: String(netErr) }, cleanPin.length);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errMsg = (data && data.error && data.error.message) || `HTTP_${res.status}`;
+      throw classifyAuthError({ code: "", message: errMsg }, cleanPin.length);
+    }
+    return {
+      uid: data.localId || "staff_rest",
+      email: data.email || email,
+      _restVerified: true
+    };
   }
 
   // Pleasant two-tone cafe bell chime using Web Audio API (no external audio files needed)
@@ -174,25 +332,85 @@
 
     // Staff authentication via PIN (mapped to staff@tambayan.cafe)
     onStaffAuthChanged(cb) {
-      if (!auth) {
+      if (typeof cb !== "function") return () => {};
+      authSubscribers.push(cb);
+      if (auth) {
+        attachNativeAuthListener();
+        if (auth.currentUser) {
+          setTimeout(() => cb(auth.currentUser), 0);
+        }
+      } else {
+        // Recover firebase-auth-compat.js in background if missing, while showing lock overlay initially
         cb(null);
-        return () => {};
+        if (!isCustomerMenuPage && isConfigured) {
+          ensureAuthSdkReady();
+        }
       }
-      return auth.onAuthStateChanged(cb);
+      return () => {
+        const idx = authSubscribers.indexOf(cb);
+        if (idx >= 0) authSubscribers.splice(idx, 1);
+      };
     },
 
     async signInStaffWithPin(pin) {
-      if (!auth) throw new Error("Firebase is not configured yet.");
-      const cleanPin = String(pin || "").trim();
+      const cleanPin = String(pin || "").replace(/[\s\u200B-\u200D\uFEFF]+/g, "");
+      if (!cleanPin) throw new Error("Please enter your Staff PIN.");
       const email = window.TAMBAYAN_STAFF_EMAIL || "staff@tambayan.cafe";
-      const res = await auth.signInWithEmailAndPassword(email, cleanPin);
-      await cacheVerifiedPinHash(cleanPin);
-      return res;
+
+      const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+      const authInst = isOnline ? await ensureAuthSdkReady() : auth;
+
+      if (authInst && isOnline) {
+        try {
+          const res = await signInWithPersistenceFallback(authInst, email, cleanPin);
+          await cacheVerifiedPinHash(cleanPin);
+          return res;
+        } catch (sdkErr) {
+          if (sdkErr && (sdkErr.isWrongPin || sdkErr.isRateLimit)) {
+            throw sdkErr;
+          }
+          // If SDK failed due to browser storage/WebChannel quirk while internet works, try direct REST verification
+          try {
+            const restUser = await verifyPinViaIdentityToolkitRest(email, cleanPin);
+            await cacheVerifiedPinHash(cleanPin);
+            notifyAuthSubscribers(restUser);
+            return { user: restUser };
+          } catch (restErr) {
+            if (restErr && (restErr.isWrongPin || restErr.isRateLimit)) {
+              throw restErr;
+            }
+            // Fall through to offline cached hash check below if network is unreachable
+          }
+        }
+      } else if (isOnline) {
+        try {
+          const restUser = await verifyPinViaIdentityToolkitRest(email, cleanPin);
+          await cacheVerifiedPinHash(cleanPin);
+          notifyAuthSubscribers(restUser);
+          return { user: restUser };
+        } catch (restErr) {
+          if (restErr && (restErr.isWrongPin || restErr.isRateLimit)) {
+            throw restErr;
+          }
+        }
+      }
+
+      // Offline fallback: allow unlocking local register if PIN matches previously verified hash on this tablet
+      const offlineMatch = await verifyAgainstCachedPinHash(cleanPin);
+      if (offlineMatch === true) {
+        const offlineUser = { uid: "staff_offline", email, _offlineUnlocked: true };
+        notifyAuthSubscribers(offlineUser);
+        return { user: offlineUser };
+      }
+      if (offlineMatch === false) {
+        throw classifyAuthError({ code: "auth/wrong-password" }, cleanPin.length);
+      }
+      throw new Error("Tablet has no internet connection right now (cannot reach Firebase Auth). Check tablet Wi-Fi / hotspot and try again.");
     },
 
     // Always re-verifies the Staff PIN fresh (even if tablet is already unlocked) for high-risk Void / Unvoid actions
     async verifyStaffPin(pin) {
-      const cleanPin = String(pin || "").trim();
+      const cleanPin = String(pin || "").replace(/[\s\u200B-\u200D\uFEFF]+/g, "");
       if (!cleanPin) {
         throw new Error("Please enter your Staff PIN.");
       }
@@ -204,45 +422,63 @@
         return true;
       }
 
-      const canTryOnline = Boolean(auth) && (typeof navigator === "undefined" || navigator.onLine !== false);
-      if (canTryOnline) {
-        const email = window.TAMBAYAN_STAFF_EMAIL || "staff@tambayan.cafe";
-        try {
-          if (
-            auth.currentUser &&
-            window.firebase &&
-            window.firebase.auth &&
-            window.firebase.auth.EmailAuthProvider
-          ) {
-            const cred = window.firebase.auth.EmailAuthProvider.credential(email, cleanPin);
-            await auth.currentUser.reauthenticateWithCredential(cred);
-          } else {
-            await auth.signInWithEmailAndPassword(email, cleanPin);
+      const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+      const email = window.TAMBAYAN_STAFF_EMAIL || "staff@tambayan.cafe";
+
+      if (isOnline) {
+        const authInst = await ensureAuthSdkReady();
+        if (authInst) {
+          try {
+            if (
+              authInst.currentUser &&
+              !authInst.currentUser._restVerified &&
+              !authInst.currentUser._offlineUnlocked &&
+              window.firebase &&
+              window.firebase.auth &&
+              window.firebase.auth.EmailAuthProvider
+            ) {
+              const cred = window.firebase.auth.EmailAuthProvider.credential(email, cleanPin);
+              await authInst.currentUser.reauthenticateWithCredential(cred);
+            } else {
+              await signInWithPersistenceFallback(authInst, email, cleanPin);
+            }
+            await cacheVerifiedPinHash(cleanPin);
+            return true;
+          } catch (err) {
+            const classified = err && (err.isWrongPin || err.isRateLimit || err.isNetwork)
+              ? err
+              : classifyAuthError(err, cleanPin.length);
+            if (classified.isWrongPin || classified.isRateLimit) {
+              throw classified;
+            }
+            // Non-credential SDK failure -> try direct IdentityToolkit REST check
           }
+        }
+
+        try {
+          await verifyPinViaIdentityToolkitRest(email, cleanPin);
           await cacheVerifiedPinHash(cleanPin);
           return true;
-        } catch (err) {
-          const code = String((err && err.code) || "");
-          const msg = String((err && err.message) || "");
-          const isNetworkErr = code === "auth/network-request-failed" || /network|fetch|timeout/i.test(msg);
-          if (!isNetworkErr) {
-            if (code === "auth/too-many-requests") {
-              throw new Error("Too many incorrect PIN attempts. Please wait a minute and try again.");
-            }
-            throw new Error("Incorrect Staff PIN.");
+        } catch (restErr) {
+          if (restErr && (restErr.isWrongPin || restErr.isRateLimit)) {
+            throw restErr;
           }
-          // Fall through to cached offline hash verification if Wi-Fi packet dropped mid-request
+          // Fall through to cached offline hash verification if Wi-Fi has no internet
         }
       }
 
       const offlineMatch = await verifyAgainstCachedPinHash(cleanPin);
       if (offlineMatch === true) return true;
-      if (offlineMatch === false) throw new Error("Incorrect Staff PIN.");
-      throw new Error("Connect to Wi-Fi once to verify your Staff PIN on this device.");
+      if (offlineMatch === false) throw classifyAuthError({ code: "auth/wrong-password" }, cleanPin.length);
+      throw new Error("Tablet has no internet connection right now — connect to Wi-Fi once to verify your Staff PIN.");
     },
 
     async signOutStaff() {
-      if (auth) await auth.signOut();
+      if (auth) {
+        await auth.signOut();
+      } else {
+        notifyAuthSubscribers(null);
+      }
     },
 
     // Ensure initial Firestore config documents exist once Staff logs in

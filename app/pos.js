@@ -636,6 +636,17 @@
 
   // Phase 2: Staff PIN Auth & Real-Time Listeners
   function initCloudIntegration() {
+    document.querySelectorAll("button[data-togglepin]").forEach((tBtn) => {
+      tBtn.addEventListener("click", () => {
+        const inp = document.getElementById(tBtn.dataset.togglepin);
+        if (!inp) return;
+        const nextType = inp.type === "password" ? "text" : "password";
+        inp.type = nextType;
+        tBtn.textContent = nextType === "text" ? "🙈" : "👁";
+        inp.focus();
+      });
+    });
+
     const badge = document.getElementById("cloudConnectionBadge");
     if (!Cloud.isConfigured) {
       badge.textContent = "Setup Needed for Live QR (See FIREBASE_SETUP_STEPS.md)";
@@ -677,7 +688,8 @@
 
     document.getElementById("staffLoginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const pinVal = document.getElementById("staffPinInput").value;
+      const pinInp = document.getElementById("staffPinInput");
+      const pinVal = pinInp.value;
       const errEl = document.getElementById("staffLoginError");
       const btn = document.getElementById("staffUnlockBtn");
       errEl.style.display = "none";
@@ -685,9 +697,14 @@
       btn.textContent = "Unlocking...";
       try {
         await Cloud.signInStaffWithPin(pinVal);
-        document.getElementById("staffPinInput").value = "";
+        pinInp.value = "";
+        pinInp.type = "password";
+        const visBtn = document.getElementById("toggleStaffPinVisBtn");
+        if (visBtn) visBtn.textContent = "👁";
       } catch (err) {
-        errEl.textContent = "Incorrect Staff PIN (or staff@tambayan.cafe user not created yet in Firebase Auth).";
+        errEl.textContent = (err && err.message)
+          ? err.message
+          : "Incorrect Staff PIN — tap 👁 to check typed digits or check tablet Wi-Fi.";
         errEl.style.display = "block";
       } finally {
         btn.disabled = false;

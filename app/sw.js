@@ -1,4 +1,4 @@
-const CACHE_NAME = "tambayan-pos-v35";
+const CACHE_NAME = "tambayan-pos-v36";
 const ASSETS = [
   "./",
   "./index.html",
@@ -13,19 +13,31 @@ const ASSETS = [
   "./manifest.json",
   "./icon.svg"
 ];
+const FIREBASE_CDN_ASSETS = [
+  "https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js",
+  "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js",
+  "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
       .then((cache) =>
-        Promise.all(
-          ASSETS.map((url) =>
+        Promise.all([
+          ...ASSETS.map((url) =>
             fetch(new Request(url, { cache: "reload" })).then((res) => {
               if (res && res.ok) return cache.put(url, res);
             })
+          ),
+          ...FIREBASE_CDN_ASSETS.map((url) =>
+            fetch(url)
+              .then((res) => {
+                if (res && res.ok) return cache.put(url, res);
+              })
+              .catch(() => {})
           )
-        )
+        ])
       )
       .then(() => self.skipWaiting())
   );
