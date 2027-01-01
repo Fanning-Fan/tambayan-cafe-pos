@@ -326,7 +326,17 @@
     return doc && doc.fields ? fromFirestoreFields(doc.fields) : null;
   }
 
+  let firestoreWriteQuotaCooldownUntil = 0;
+  function isQuotaExceededError(err) {
+    const code = String((err && err.code) || "");
+    const msg = String((err && err.message) || "");
+    return code === "resource-exhausted" || /429|Quota exceeded|RESOURCE_EXHAUSTED/i.test(msg);
+  }
+
   async function upsertDocViaRest(docPath, objData) {
+    if (Date.now() < firestoreWriteQuotaCooldownUntil) {
+      throw new Error("Firestore daily write quota temporarily paused (429) — using Google Sheets sync.");
+    }
     const base = firestoreBaseUrl();
     if (!base || typeof fetch !== "function") return;
     const token = await getValidAuthIdToken();
@@ -341,6 +351,9 @@
       },
       body: JSON.stringify({ fields })
     });
+    if (res.status === 429) {
+      firestoreWriteQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+    }
     if (!res.ok) throw new Error(`Firestore REST PATCH ${docPath} failed (${res.status})`);
   }
 
@@ -916,12 +929,19 @@
 
     async upsertOrder(order) {
       if (!order || !order.id) return;
+      if (Date.now() < firestoreWriteQuotaCooldownUntil) {
+        throw new Error("Firestore daily write quota temporarily paused (429) — using Google Sheets sync.");
+      }
       const copy = Object.assign({}, order, { updatedAt: order.updatedAt || new Date().toISOString() });
       if (db && auth && auth.currentUser) {
         try {
           await db.collection("orders").doc(order.id).set(copy, { merge: true });
           return;
         } catch (e) {
+          if (isQuotaExceededError(e)) {
+            firestoreWriteQuotaCooldownUntil = Date.now() + 10 * 60 * 1000;
+            throw e;
+          }
           console.warn("SDK upsertOrder fallback to REST:", e);
         }
       }

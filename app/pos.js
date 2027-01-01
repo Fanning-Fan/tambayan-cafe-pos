@@ -12,6 +12,7 @@
     STORE_CFG: KEY_PREFIX + "store_cfg_v1",
     SHEETS_CFG: KEY_PREFIX + "sheets_cfg_v1",
     SHEETS_SYNC_MAP: KEY_PREFIX + "sheets_synced_v1",
+    CLOUD_SYNC_MAP: KEY_PREFIX + "cloud_synced_v1",
     SHEETS_META: KEY_PREFIX + "sheets_meta_v1",
     SHEETS_BEST: KEY_PREFIX + "sheets_bestsellers_v1",
     MOCK_BEST_SYNC: "tambayan_mock_bestsellers_v1",
@@ -19,17 +20,31 @@
   };
 
   const ROUTINE_HEARTBEAT_MS = 20 * 1000;       // Check every 20s for unsynced orders or recovered ISP signal
-  const ROUTINE_FULL_SYNC_MS = 10 * 60 * 1000;  // Full all-orders reconciliation every 10 min on stable Wi-Fi/data
-  const WAKE_FULL_SYNC_MS = 5 * 60 * 1000;      // Full reconciliation on iPad wake if >= 5 min since last full sync
+  const ROUTINE_FULL_SYNC_MS = 10 * 60 * 1000;  // Lightweight 2-way reconciliation every 10 min on stable Wi-Fi/data
+  const WAKE_FULL_SYNC_MS = 5 * 60 * 1000;      // Lightweight 2-way reconciliation on iPad wake if >= 5 min
   const FETCH_TIMEOUT_MS = 25 * 1000;           // Prevent stalled Wi-Fi packets from ever wedging future syncs
 
   const isLocalDevHost = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+  let pendingSwReload = false;
+  function trySafeSwReload() {
+    if (!pendingSwReload) return;
+    const hasActiveWork =
+      (Array.isArray(cart) && cart.length > 0) ||
+      Boolean(editingQrOrder) ||
+      Boolean(document.querySelector(".modal-backdrop.open"));
+    if (!hasActiveWork) {
+      pendingSwReload = false;
+      window.location.reload();
+    }
+  }
   if (!IS_MOCK && !isLocalDevHost && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
     let refreshing = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (!refreshing) {
         refreshing = true;
-        window.location.reload();
+        pendingSwReload = true;
+        trySafeSwReload();
+        setInterval(trySafeSwReload, 4000);
       }
     });
     window.addEventListener("load", () => {
@@ -533,14 +548,60 @@
       staffWarnBanner.style.display = Cloud.isConfigured && !IS_MOCK && !staffUser ? "flex" : "none";
     }
   }
+  function loadCloudSyncedMap() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.CLOUD_SYNC_MAP);
+      if (raw) return JSON.parse(raw) || {};
+    } catch (e) {}
+    return {};
+  }
+
+  function saveCloudSyncedMap(mapObj) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.CLOUD_SYNC_MAP, JSON.stringify(mapObj || {}));
+    } catch (e) {}
+  }
+
+  function markOrdersCloudSynced(orderList) {
+    if (!Array.isArray(orderList) || orderList.length === 0) return;
+    const map = loadCloudSyncedMap();
+    orderList.forEach((o) => {
+      if (o && o.id) {
+        map[o.id] = Math.max(Number(map[o.id]) || 0, getOrderVersionStamp(o));
+      }
+    });
+    saveCloudSyncedMap(map);
+  }
+
+  function getUnsyncedCloudOrders() {
+    const map = loadCloudSyncedMap();
+    return orders.filter((o) => {
+      if (!o || !o.id || o.status === "pending_verification") return false;
+      const prevStamp = Number(map[o.id]) || 0;
+      return prevStamp < getOrderVersionStamp(o);
+    });
+  }
+
+  async function upsertSingleOrderAndTrack(ord) {
+    if (!navigator.onLine || !Cloud.isConfigured || !staffUser || !Cloud.upsertOrder || !ord || !ord.id) return;
+    await Cloud.upsertOrder(ord);
+    markOrdersCloudSynced([ord]);
+  }
+
   let cloudBatchPushInFlight = false;
-  async function batchUpsertOrdersToCloud(orderList, forceRun) {
+  async function batchUpsertOrdersToCloud(orderList, forceRun, onlyUnsynced) {
     if (!navigator.onLine || !Cloud.isConfigured || !staffUser || !Cloud.upsertOrder) return 0;
     if (cloudBatchPushInFlight && !forceRun) return 0;
-    const list = (orderList || []).filter((ord) => ord && ord.id && ord.status !== "pending_verification");
+    const cloudMap = onlyUnsynced ? loadCloudSyncedMap() : null;
+    const list = (orderList || []).filter((ord) => {
+      if (!ord || !ord.id || ord.status === "pending_verification") return false;
+      if (cloudMap && (Number(cloudMap[ord.id]) || 0) >= getOrderVersionStamp(ord)) return false;
+      return true;
+    });
     if (list.length === 0) return 0;
     cloudBatchPushInFlight = true;
     let pushed = 0;
+    const syncedNow = [];
     const CHUNK = 15;
     try {
       for (let i = 0; i < list.length; i += CHUNK) {
@@ -548,59 +609,69 @@
         await Promise.all(
           slice.map((ord) =>
             Cloud.upsertOrder(ord)
-              .then(() => { pushed += 1; })
+              .then(() => {
+                pushed += 1;
+                syncedNow.push(ord);
+              })
               .catch(() => {})
           )
         );
       }
+      if (syncedNow.length > 0) markOrdersCloudSynced(syncedNow);
     } finally {
       cloudBatchPushInFlight = false;
     }
     return pushed;
   }
 
+  // Delta-only Cloud push: writes ONLY orders created or modified locally (prevents burning Firebase 20k/day Spark quota!)
   function pushAllLocalOrdersToCloud() {
     if (!navigator.onLine || !Cloud.isConfigured || !staffUser || !Cloud.upsertOrder) return;
-    batchUpsertOrdersToCloud(orders).catch(() => {});
+    const dirty = getUnsyncedCloudOrders();
+    if (dirty.length === 0) return;
+    batchUpsertOrdersToCloud(dirty, false, true).catch(() => {});
   }
 
   function handleNetworkRecovered() {
     updateClockAndNet();
     updateSheetsSyncUI();
-    // Wait 2.5s for Wi-Fi DHCP / Mobile Data handshake to stabilize, then reconcile all data
+    // Wait 2.5s for Wi-Fi DHCP / Mobile Data handshake to stabilize, then flush ONLY dirty orders & pull recent updates
     setTimeout(() => {
       if (navigator.onLine) {
         pushAllLocalOrdersToCloud();
-        if (sheetsConfig.webhookUrl) syncOrdersToGoogleSheet(true);
+        if (sheetsConfig.webhookUrl) {
+          if (getUnsyncedOrders(false).length > 0) syncOrdersToGoogleSheet(false, false);
+          else pullBestSellersFromGoogleSheet(false, 3);
+        }
       }
     }, 2500);
-    // Second safety pass at 10s in case router internet took a few extra seconds after Wi-Fi link-up
     setTimeout(() => {
       if (navigator.onLine && sheetsConfig.webhookUrl && (lastSheetsSyncFailed || getUnsyncedOrders(false).length > 0)) {
-        syncOrdersToGoogleSheet(true);
+        syncOrdersToGoogleSheet(false, false);
       }
     }, 10000);
   }
 
   function runRoutineAutoSyncTick(isWakeEvent) {
     if (!navigator.onLine || !sheetsConfig.webhookUrl || sheetsSyncInFlight) return;
-    const syncable = getSyncableOrders();
-    if (syncable.length === 0) return;
 
     const meta = loadSheetsSyncMeta();
     const elapsedSinceFull = Date.now() - (Number(meta.lastFullSyncAt) || 0);
     const fullThreshold = isWakeEvent ? WAKE_FULL_SYNC_MS : ROUTINE_FULL_SYNC_MS;
 
-    // 1. Full all-orders sweep on initial session connect or every 10 min (5 min on screen wake)
-    if (!sessionInitialFullSyncDone || elapsedSinceFull >= fullThreshold) {
+    // 1. Flush any locally-created/edited orders immediately (delta-only, never re-writes unchanged historical orders!)
+    if (lastSheetsSyncFailed || getUnsyncedOrders(false).length > 0) {
       pushAllLocalOrdersToCloud();
-      syncOrdersToGoogleSheet(true);
+      syncOrdersToGoogleSheet(false, false);
       return;
     }
 
-    // 2. Otherwise immediately flush any queued/edited orders or recover from a flaky Wi-Fi drop
-    if (lastSheetsSyncFailed || getUnsyncedOrders(false).length > 0) {
-      syncOrdersToGoogleSheet(false);
+    // 2. Lightweight multi-device pull every 5–10 min (or initial session connect) to catch orders from sibling tablets
+    if (!sessionInitialFullSyncDone || elapsedSinceFull >= fullThreshold) {
+      sessionInitialFullSyncDone = true;
+      saveSheetsSyncMeta({ lastFullSyncAt: Date.now() });
+      pushAllLocalOrdersToCloud();
+      pullBestSellersFromGoogleSheet(false, 3);
     }
   }
 
@@ -905,17 +976,20 @@
           cOrd.updatedAt &&
           new Date(localPrev.updatedAt).getTime() > new Date(cOrd.updatedAt).getTime()
         ) {
-          if (navigator.onLine) Cloud.upsertOrder(localPrev).catch(() => {});
+          if (navigator.onLine) upsertSingleOrderAndTrack(localPrev).catch(() => {});
         } else {
           byId.set(cOrd.id, cOrd);
         }
       });
 
-      // Push any local-only orders to cloud in background (in throttled batches)
+      // Record all cloud-delivered orders in CLOUD_SYNC_MAP so we never waste writes re-uploading them!
+      markOrdersCloudSynced(cloudList);
+
+      // Push ONLY genuinely local-only orders to cloud in background
       const cloudIds = new Set(cloudList.map((c) => c.id));
       const localOnly = orders.filter((localOrd) => localOrd && localOrd.id && !cloudIds.has(localOrd.id));
       if (localOnly.length > 0 && navigator.onLine) {
-        batchUpsertOrdersToCloud(localOnly).catch(() => {});
+        batchUpsertOrdersToCloud(localOnly, false, true).catch(() => {});
       }
 
       orders = Array.from(byId.values()).sort(
@@ -2378,7 +2452,7 @@
 
       saveOrders();
       if (Cloud.isConfigured && staffUser) {
-        Cloud.upsertOrder(updated).catch(() => {});
+        upsertSingleOrderAndTrack(updated).catch(() => {});
       }
       confirmedOrderRef = updated;
       editingQrOrder = null;
@@ -2410,7 +2484,7 @@
       orders.unshift(newOrder);
       saveOrders();
       if (Cloud.isConfigured && staffUser) {
-        Cloud.upsertOrder(newOrder).catch(() => {});
+        upsertSingleOrderAndTrack(newOrder).catch(() => {});
       }
       confirmedOrderRef = newOrder;
     }
@@ -4149,6 +4223,22 @@
     return { added, updated, addedOrders };
   }
 
+  function parseSheetLastSyncedTimestamp(lastSyncedRaw, fallbackIso) {
+    const s = String(lastSyncedRaw || "").trim();
+    const m = s.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    if (!m) return fallbackIso;
+    let hh = Number(m[2]);
+    const mm = Number(m[3]);
+    const ap = (m[4] || "").toUpperCase();
+    if (ap === "PM" && hh < 12) hh += 12;
+    if (ap === "AM" && hh === 12) hh = 0;
+    const pad = (n) => String(n).padStart(2, "0");
+    const parsed = new Date(`${m[1]}T${pad(hh)}:${pad(mm)}:00+08:00`);
+    if (isNaN(parsed.getTime())) return fallbackIso;
+    const fbMs = new Date(fallbackIso || 0).getTime() || 0;
+    return parsed.getTime() > fbMs ? parsed.toISOString() : fallbackIso;
+  }
+
   function convertSheetTxRowsToOrders(txRows) {
     if (!Array.isArray(txRows)) return [];
     const converted = [];
@@ -4179,6 +4269,7 @@
       const total = parseCsvMoney(r[14]);
       const oid = String(r[16] || "").trim() || `csv_${dateStr.replace(/-/g, "")}_${numClean || idx}`;
       const createdAt = parseCsvOrderTimestamp(dateStr, timeStr, oid, "");
+      const updatedAt = parseSheetLastSyncedTimestamp(r[15], createdAt);
       converted.push({
         id: oid,
         source,
@@ -4196,20 +4287,23 @@
         total,
         items: parseCsvItemsList(r[9], true, subtotal),
         createdAt,
-        updatedAt: createdAt,
+        updatedAt,
         dateStr
       });
     });
     return converted;
   }
 
-  async function pullBestSellersFromGoogleSheet(alsoPullTransactions) {
+  async function pullBestSellersFromGoogleSheet(alsoPullAllTransactions, recentDaysWindow) {
     if (IS_MOCK || !sheetsConfig.webhookUrl || !navigator.onLine) return { pulledOrders: 0 };
     try {
       const sep = sheetsConfig.webhookUrl.includes("?") ? "&" : "?";
-      const url = alsoPullTransactions
-        ? `${sheetsConfig.webhookUrl}${sep}includeOrders=1`
-        : sheetsConfig.webhookUrl;
+      let url = sheetsConfig.webhookUrl;
+      if (alsoPullAllTransactions) {
+        url = `${sheetsConfig.webhookUrl}${sep}includeOrders=1`;
+      } else if (Number(recentDaysWindow) > 0) {
+        url = `${sheetsConfig.webhookUrl}${sep}recentDays=${Number(recentDaysWindow)}`;
+      }
       const res = await fetch(url, { method: "GET", mode: "cors", redirect: "follow" });
       if (!res.ok) return { pulledOrders: 0 };
       const data = await res.json();
@@ -4218,9 +4312,16 @@
         if (Array.isArray(data.transactions) && data.transactions.length > 0) {
           const parsed = convertSheetTxRowsToOrders(data.transactions);
           const merged = mergeRemoteOrdersIntoLocal(parsed, true);
-          pulledOrders = merged.added;
-          if (merged.addedOrders.length > 0 && Cloud.isConfigured && staffUser) {
-            batchUpsertOrdersToCloud(merged.addedOrders, true).catch(() => {});
+          pulledOrders = merged.added + merged.updated;
+          if (merged.addedOrders.length > 0) {
+            const syncedMap = loadSheetsSyncedMap();
+            merged.addedOrders.forEach((ao) => {
+              syncedMap[ao.id] = getOrderVersionStamp(ao);
+            });
+            saveSheetsSyncedMap(syncedMap);
+            if (Cloud.isConfigured && staffUser) {
+              batchUpsertOrdersToCloud(merged.addedOrders, false, true).catch(() => {});
+            }
           }
         }
         if (Array.isArray(data.bestSellers)) {
@@ -4362,23 +4463,27 @@
       try {
         const centralOrders = await Cloud.fetchAllOrdersFromServer();
         if (Array.isArray(centralOrders) && centralOrders.length > 0) {
+          markOrdersCloudSynced(centralOrders);
           const merged = mergeRemoteOrdersIntoLocal(centralOrders, false);
           pulledCloud = merged.added + merged.updated;
         }
       } catch (e) {}
     }
 
-    // 3. Push any local-only or updated tablet orders up to Firebase Central Data
-    if (Cloud.isConfigured && staffUser && orders.length > 0) {
-      try {
-        await batchUpsertOrdersToCloud(orders, true);
-      } catch (e) {}
+    // 3. Push ONLY unsynced / locally-modified orders to Firebase Central Data (never wastes writes on unchanged history!)
+    if (Cloud.isConfigured && staffUser) {
+      const dirtyCloud = getUnsyncedCloudOrders();
+      if (dirtyCloud.length > 0) {
+        try {
+          await batchUpsertOrdersToCloud(dirtyCloud, true, true);
+        } catch (e) {}
+      }
     }
 
-    // 4. Reconcile 2-way with Google Sheets (pushes tablet/central orders & pulls any Sheets-only rows if present)
+    // 4. Reconcile 2-way with Google Sheets (pushes only unsynced orders & pulls all Transactions rows back)
     let sheetsRes = { ok: true, synced: 0 };
     if (sheetsConfig.webhookUrl) {
-      sheetsRes = await syncOrdersToGoogleSheet(true, true);
+      sheetsRes = await syncOrdersToGoogleSheet(false, true);
       pulledSheets = Number(sheetsRes.pulledFromSheets) || 0;
     } else if (!Cloud.isConfigured || !staffUser) {
       return {

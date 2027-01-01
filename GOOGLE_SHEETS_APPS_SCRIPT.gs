@@ -136,6 +136,7 @@ function doGet(e) {
   }
   const bestSellers = rebuildSummaries_(ss, existing.rows);
   const includeOrders = Boolean(e && e.parameter && String(e.parameter.includeOrders || "") === "1");
+  const recentDays = e && e.parameter && Number(e.parameter.recentDays) > 0 ? Number(e.parameter.recentDays) : 0;
   const payload = {
     ok: true,
     service: "Tambayan Cafe Google Sheets Live Dashboard Ready",
@@ -145,6 +146,12 @@ function doGet(e) {
   };
   if (includeOrders) {
     payload.transactions = existing.rows;
+  } else if (recentDays > 0) {
+    const cutoffMs = Date.now() - recentDays * 86400000;
+    const cutoffStr = Utilities.formatDate(new Date(cutoffMs), "Asia/Manila", "yyyy-MM-dd");
+    payload.transactions = existing.rows.filter(function (r) {
+      return String(r[0] || "") >= cutoffStr;
+    });
   }
   return jsonOut_(payload);
 }
