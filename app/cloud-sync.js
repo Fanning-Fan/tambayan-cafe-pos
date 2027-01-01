@@ -164,7 +164,24 @@
     }
   }
 
-  // Direct REST verification fallback if Firebase Auth JS SDK script was blocked by ISP/cache
+  const REST_SESSION_KEY = "tambayan_rest_auth_v1";
+  let restSession = (function () {
+    try {
+      const raw = sessionStorage.getItem(REST_SESSION_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (e) {}
+    return null;
+  })();
+
+  function saveRestSession(sess) {
+    restSession = sess || null;
+    try {
+      if (restSession) sessionStorage.setItem(REST_SESSION_KEY, JSON.stringify(restSession));
+      else sessionStorage.removeItem(REST_SESSION_KEY);
+    } catch (e) {}
+  }
+
+  // Direct REST verification fallback if Firebase Auth JS SDK script or tablet IndexedDB was blocked
   async function verifyPinViaIdentityToolkitRest(email, cleanPin) {
     if (!cfg || !cfg.apiKey || typeof fetch !== "function") {
       throw new Error("Firebase Auth SDK did not load — check Wi-Fi and tap the version badge to reload.");
@@ -187,11 +204,170 @@
       const errMsg = (data && data.error && data.error.message) || `HTTP_${res.status}`;
       throw classifyAuthError({ code: "", message: errMsg }, cleanPin.length);
     }
+    const expiresSec = Number(data.expiresIn) || 3600;
+    saveRestSession({
+      uid: data.localId || "staff_rest",
+      email: data.email || email,
+      idToken: data.idToken || "",
+      refreshToken: data.refreshToken || "",
+      expiresAt: Date.now() + expiresSec * 1000 - 60000
+    });
     return {
       uid: data.localId || "staff_rest",
       email: data.email || email,
       _restVerified: true
     };
+  }
+
+  async function getValidAuthIdToken() {
+    if (auth && auth.currentUser && typeof auth.currentUser.getIdToken === "function") {
+      try {
+        return await auth.currentUser.getIdToken();
+      } catch (e) {}
+    }
+    if (!restSession) return "";
+    if (restSession.idToken && restSession.expiresAt && Date.now() < restSession.expiresAt) {
+      return restSession.idToken;
+    }
+    if (restSession.refreshToken && cfg && cfg.apiKey && typeof fetch === "function") {
+      try {
+        const res = await fetch(
+          `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(cfg.apiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ grant_type: "refresh_token", refresh_token: restSession.refreshToken })
+          }
+        );
+        if (res.ok) {
+          const d = await res.json();
+          if (d && d.id_token) {
+            saveRestSession(
+              Object.assign({}, restSession, {
+                idToken: d.id_token,
+                refreshToken: d.refresh_token || restSession.refreshToken,
+                expiresAt: Date.now() + (Number(d.expires_in) || 3600) * 1000 - 60000
+              })
+            );
+            return d.id_token;
+          }
+        }
+      } catch (e) {}
+    }
+    return restSession.idToken || "";
+  }
+
+  function fromFirestoreValue(v) {
+    if (!v || typeof v !== "object") return null;
+    if ("stringValue" in v) return v.stringValue;
+    if ("integerValue" in v) return Number(v.integerValue);
+    if ("doubleValue" in v) return Number(v.doubleValue);
+    if ("booleanValue" in v) return Boolean(v.booleanValue);
+    if ("nullValue" in v) return null;
+    if ("timestampValue" in v) return v.timestampValue;
+    if ("arrayValue" in v) {
+      return Array.isArray(v.arrayValue && v.arrayValue.values)
+        ? v.arrayValue.values.map(fromFirestoreValue)
+        : [];
+    }
+    if ("mapValue" in v) {
+      return fromFirestoreFields((v.mapValue && v.mapValue.fields) || {});
+    }
+    return null;
+  }
+
+  function fromFirestoreFields(fields) {
+    const out = {};
+    if (!fields || typeof fields !== "object") return out;
+    Object.keys(fields).forEach((k) => {
+      out[k] = fromFirestoreValue(fields[k]);
+    });
+    return out;
+  }
+
+  function toFirestoreValue(v) {
+    if (v === null || v === undefined) return { nullValue: null };
+    if (typeof v === "string") return { stringValue: v };
+    if (typeof v === "boolean") return { booleanValue: v };
+    if (typeof v === "number") {
+      if (!isFinite(v)) return { integerValue: "0" };
+      return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+    }
+    if (Array.isArray(v)) {
+      return { arrayValue: v.length > 0 ? { values: v.map(toFirestoreValue) } : {} };
+    }
+    if (typeof v === "object") {
+      const fields = {};
+      Object.keys(v).forEach((k) => {
+        if (v[k] !== undefined && k !== "serverCreatedAt" && typeof v[k] !== "function") {
+          fields[k] = toFirestoreValue(v[k]);
+        }
+      });
+      return { mapValue: { fields } };
+    }
+    return { stringValue: String(v) };
+  }
+
+  function firestoreBaseUrl() {
+    if (!cfg || !cfg.projectId) return "";
+    return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/(default)/documents`;
+  }
+
+  async function fetchDocViaRest(docPath, requireToken) {
+    const base = firestoreBaseUrl();
+    if (!base || typeof fetch !== "function") return null;
+    const token = await getValidAuthIdToken();
+    if (requireToken && !token) return null;
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch(`${base}/${docPath}`, { headers });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Firestore REST GET ${docPath} failed (${res.status})`);
+    const doc = await res.json();
+    return doc && doc.fields ? fromFirestoreFields(doc.fields) : null;
+  }
+
+  async function upsertDocViaRest(docPath, objData) {
+    const base = firestoreBaseUrl();
+    if (!base || typeof fetch !== "function") return;
+    const token = await getValidAuthIdToken();
+    if (!token) throw new Error("Staff PIN required for cloud write.");
+    const mapped = toFirestoreValue(objData);
+    const fields = (mapped && mapped.mapValue && mapped.mapValue.fields) || {};
+    const res = await fetch(`${base}/${docPath}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ fields })
+    });
+    if (!res.ok) throw new Error(`Firestore REST PATCH ${docPath} failed (${res.status})`);
+  }
+
+  async function fetchAllOrdersViaRest() {
+    const base = firestoreBaseUrl();
+    if (!base || typeof fetch !== "function") return [];
+    const token = await getValidAuthIdToken();
+    if (!token) return [];
+    const all = [];
+    let pageToken = "";
+    let guard = 0;
+    do {
+      guard += 1;
+      const url = `${base}/orders?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(`Firestore REST list orders failed (${res.status})`);
+      const data = await res.json();
+      (data.documents || []).forEach((d) => {
+        const id = String(d.name || "").split("/").pop();
+        const obj = fromFirestoreFields(d.fields || {});
+        if (id) obj.id = obj.id || id;
+        all.push(obj);
+      });
+      pageToken = data.nextPageToken || "";
+    } while (pageToken && guard < 25);
+    all.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    return all;
   }
 
   // Pleasant two-tone cafe bell chime using Web Audio API (no external audio files needed)
@@ -338,7 +514,12 @@
         attachNativeAuthListener();
         if (auth.currentUser) {
           setTimeout(() => cb(auth.currentUser), 0);
+        } else if (restSession && restSession.idToken) {
+          setTimeout(() => cb({ uid: restSession.uid || "staff_rest", email: restSession.email, _restVerified: true }), 0);
         }
+      } else if (restSession && restSession.idToken) {
+        setTimeout(() => cb({ uid: restSession.uid || "staff_rest", email: restSession.email, _restVerified: true }), 0);
+        if (!isCustomerMenuPage && isConfigured) ensureAuthSdkReady();
       } else {
         // Recover firebase-auth-compat.js in background if missing, while showing lock overlay initially
         cb(null);
@@ -474,6 +655,7 @@
     },
 
     async signOutStaff() {
+      saveRestSession(null);
       if (auth) {
         await auth.signOut();
       } else {
@@ -552,56 +734,134 @@
 
     // Staff-only Google Sheets sync config (stored privately in Firestore config/sheets)
     listenSheetsConfig(cb) {
+      const pullRest = () => {
+        fetchDocViaRest("config/sheets", true).then((d) => { if (d) cb(d); }).catch(() => {});
+      };
+      if (!db || (!auth || !auth.currentUser)) {
+        pullRest();
+      }
       if (!db) return () => {};
       return db.collection("config").doc("sheets").onSnapshot(
         (snap) => cb(snap.exists ? snap.data() : null),
-        () => {}
+        () => pullRest()
       );
+    },
+
+    async fetchSheetsConfigFromServer() {
+      if (db && auth && auth.currentUser) {
+        try {
+          const snap = await db.collection("config").doc("sheets").get({ source: "server" });
+          if (snap.exists) return snap.data();
+        } catch (e) {}
+      }
+      return fetchDocViaRest("config/sheets", true);
     },
 
     async saveSheetsConfig(cfgObj) {
-      if (!db) return;
-      await db.collection("config").doc("sheets").set(
-        Object.assign({}, cfgObj, { updatedAt: new Date().toISOString() }),
-        { merge: true }
-      );
+      const payload = Object.assign({}, cfgObj, { updatedAt: new Date().toISOString() });
+      if (db && auth && auth.currentUser) {
+        try {
+          await db.collection("config").doc("sheets").set(payload, { merge: true });
+          return;
+        } catch (e) {}
+      }
+      const existing = (await fetchDocViaRest("config/sheets", true).catch(() => null)) || {};
+      await upsertDocViaRest("config/sheets", Object.assign({}, existing, payload));
     },
 
     listenMenu(cb) {
-      if (!db) return () => {};
+      const pullRest = () => {
+        fetchDocViaRest("config/menu", false)
+          .then((d) => {
+            if (d && Array.isArray(d.items)) cb(d.items);
+          })
+          .catch(() => {});
+      };
+      if (!db) {
+        pullRest();
+        return () => {};
+      }
       return db.collection("config").doc("menu").onSnapshot(
         (snap) => {
           if (snap.exists && Array.isArray(snap.data().items)) {
             cb(snap.data().items);
           }
         },
-        () => {}
+        () => pullRest()
       );
     },
 
     async pushMenu(items) {
-      if (!db) return;
-      await db.collection("config").doc("menu").set({
-        items,
-        updatedAt: new Date().toISOString()
-      });
+      const payload = { items, updatedAt: new Date().toISOString() };
+      if (db && auth && auth.currentUser) {
+        try {
+          await db.collection("config").doc("menu").set(payload);
+          return;
+        } catch (e) {}
+      }
+      await upsertDocViaRest("config/menu", payload);
     },
 
-    // Staff: listen to orders across history (1500 covers multi-month history smoothly on iPad 2GB RAM)
+    // Staff: explicit full pull of all orders from Central Cloud (Firebase Firestore server, up to 5000 orders)
+    async fetchAllOrdersFromServer() {
+      if (db && auth && auth.currentUser) {
+        try {
+          const snap = await db
+            .collection("orders")
+            .orderBy("createdAt", "desc")
+            .limit(5000)
+            .get({ source: "server" });
+          const list = [];
+          snap.forEach((doc) => list.push(Object.assign({ id: doc.id }, doc.data())));
+          return list;
+        } catch (e) {
+          console.warn("SDK fetchAllOrdersFromServer fallback to REST:", e);
+        }
+      }
+      return fetchAllOrdersViaRest();
+    },
+
+    // Staff: listen to orders across history (5000 covers multi-month history smoothly, with automatic REST fallback)
     listenStaffOrders(cb) {
-      if (!db) return () => {};
-      return db
+      let restPollTimer = null;
+      const startRestFallback = () => {
+        fetchAllOrdersViaRest().then((list) => { if (list.length > 0) cb(list); }).catch(() => {});
+        if (!restPollTimer) {
+          restPollTimer = setInterval(() => {
+            if (typeof document === "undefined" || document.visibilityState === "visible") {
+              fetchAllOrdersViaRest().then((list) => { if (list.length > 0) cb(list); }).catch(() => {});
+            }
+          }, 20000);
+        }
+      };
+
+      if (!db || !auth || !auth.currentUser) {
+        startRestFallback();
+      }
+      if (!db) {
+        return () => {
+          if (restPollTimer) clearInterval(restPollTimer);
+        };
+      }
+      const unsub = db
         .collection("orders")
         .orderBy("createdAt", "desc")
-        .limit(1500)
+        .limit(5000)
         .onSnapshot(
           (snap) => {
             const list = [];
             snap.forEach((doc) => list.push(Object.assign({ id: doc.id }, doc.data())));
             cb(list);
           },
-          (err) => console.warn("Orders listener error:", err)
+          (err) => {
+            console.warn("Orders listener error (falling back to REST):", err);
+            startRestFallback();
+          }
         );
+      return () => {
+        unsub();
+        if (restPollTimer) clearInterval(restPollTimer);
+      };
     },
 
     // Staff: dedicated ultra-fast listener exclusively for incoming QR orders (immune to phone clock skew or history size)
@@ -622,28 +882,50 @@
 
     // Staff: explicit server pull for pending QR orders on iPad wake / periodic watchdog
     async fetchPendingQrOrdersFromServer() {
-      if (!db) return [];
-      const snap = await db
-        .collection("orders")
-        .where("status", "==", "pending_verification")
-        .get({ source: "server" });
-      const list = [];
-      snap.forEach((doc) => list.push(Object.assign({ id: doc.id }, doc.data())));
-      return list;
+      if (db && auth && auth.currentUser) {
+        try {
+          const snap = await db
+            .collection("orders")
+            .where("status", "==", "pending_verification")
+            .get({ source: "server" });
+          const list = [];
+          snap.forEach((doc) => list.push(Object.assign({ id: doc.id }, doc.data())));
+          return list;
+        } catch (e) {}
+      }
+      const all = await fetchAllOrdersViaRest().catch(() => []);
+      return all.filter((o) => o && o.status === "pending_verification");
     },
 
     // Staff POS: write immediate receipt confirmation timestamp so customer's phone knows the counter iPad got it
     async ackIncomingOrder(orderId) {
-      if (!db || !orderId) return;
-      await db.collection("orders").doc(orderId).update({
-        posReceivedAt: new Date().toISOString()
-      });
+      if (!orderId) return;
+      const nowIso = new Date().toISOString();
+      if (db && auth && auth.currentUser) {
+        try {
+          await db.collection("orders").doc(orderId).update({ posReceivedAt: nowIso });
+          return;
+        } catch (e) {}
+      }
+      const existing = await fetchDocViaRest(`orders/${encodeURIComponent(orderId)}`, true).catch(() => null);
+      if (existing) {
+        existing.posReceivedAt = nowIso;
+        await upsertDocViaRest(`orders/${encodeURIComponent(orderId)}`, existing).catch(() => {});
+      }
     },
 
     async upsertOrder(order) {
-      if (!db || !order || !order.id) return;
-      const copy = Object.assign({}, order, { updatedAt: new Date().toISOString() });
-      await db.collection("orders").doc(order.id).set(copy, { merge: true });
+      if (!order || !order.id) return;
+      const copy = Object.assign({}, order, { updatedAt: order.updatedAt || new Date().toISOString() });
+      if (db && auth && auth.currentUser) {
+        try {
+          await db.collection("orders").doc(order.id).set(copy, { merge: true });
+          return;
+        } catch (e) {
+          console.warn("SDK upsertOrder fallback to REST:", e);
+        }
+      }
+      await upsertDocViaRest(`orders/${encodeURIComponent(order.id)}`, copy);
     },
 
     // Customer: submit new pending_verification QR order & strictly verify server commit before returning

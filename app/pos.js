@@ -4104,21 +4104,138 @@
     }, 650);
   }
 
-  async function pullBestSellersFromGoogleSheet() {
-    if (IS_MOCK || !sheetsConfig.webhookUrl || !navigator.onLine) return;
-    try {
-      const res = await fetch(sheetsConfig.webhookUrl, { method: "GET", mode: "cors", redirect: "follow" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && data.ok && Array.isArray(data.bestSellers)) {
-        saveSheetsBestSellers(data.bestSellers);
-        refreshBestSellersAndSync(true);
-        renderMenuGrid();
+  function mergeRemoteOrdersIntoLocal(remoteOrders, preferLocalWhenEqual) {
+    if (!Array.isArray(remoteOrders) || remoteOrders.length === 0) return { added: 0, updated: 0, addedOrders: [] };
+    const byId = new Map();
+    orders.forEach((o) => {
+      if (o && o.id) byId.set(o.id, o);
+    });
+
+    let added = 0;
+    let updated = 0;
+    const addedOrders = [];
+
+    remoteOrders.forEach((rOrd) => {
+      if (!rOrd || !rOrd.id) return;
+      if (!rOrd.dateStr && rOrd.createdAt) {
+        rOrd.dateStr = localDateStr(new Date(rOrd.createdAt));
       }
-    } catch (e) {}
+      const prev = byId.get(rOrd.id);
+      if (!prev) {
+        byId.set(rOrd.id, rOrd);
+        added += 1;
+        addedOrders.push(rOrd);
+        return;
+      }
+      const prevStamp = getOrderVersionStamp(prev);
+      const nextStamp = getOrderVersionStamp(rOrd);
+      if (nextStamp > prevStamp || (!preferLocalWhenEqual && nextStamp === prevStamp && prev.status !== rOrd.status)) {
+        byId.set(rOrd.id, Object.assign({}, prev, rOrd));
+        updated += 1;
+      }
+    });
+
+    if (added > 0 || updated > 0) {
+      orders = Array.from(byId.values()).sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+      localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(orders));
+      updateActiveBadgeAndBanner();
+      refreshBestSellersAndSync(true);
+      if (document.getElementById("itemsGrid")) renderMenuGrid();
+      if (document.getElementById("tab-orders").classList.contains("active")) renderOrders();
+      if (document.getElementById("tab-sales").classList.contains("active")) renderSales();
+    }
+    return { added, updated, addedOrders };
   }
 
-  async function syncOrdersToGoogleSheet(forceAll) {
+  function convertSheetTxRowsToOrders(txRows) {
+    if (!Array.isArray(txRows)) return [];
+    const converted = [];
+    txRows.forEach((r, idx) => {
+      if (!Array.isArray(r) || r.length < 15) return;
+      const dateStr = String(r[0] || "").trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+      const timeStr = String(r[1] || "").trim();
+      const numClean = String(r[2] || "").replace("#", "").trim();
+      const source = String(r[3] || "").toLowerCase().includes("qr") ? "qr" : "pos";
+      const customerName = String(r[4] || "Walk-in").trim();
+      const oType = String(r[5] || "Dine-In").trim();
+      const status = String(r[6] || "completed").trim().toLowerCase();
+      const paymentMethod = String(r[7] || "Cash").trim();
+      const refCol = String(r[8] || "").trim();
+      let paymentRef = refCol;
+      let customerNote = "";
+      if (refCol.includes("📝")) {
+        const segs = refCol.split(/\s*•\s*/);
+        const nSeg = segs.find((s) => s.startsWith("📝"));
+        customerNote = nSeg ? nSeg.replace(/^📝\s*/, "") : "";
+        paymentRef = segs.filter((s) => !s.startsWith("📝")).join(" • ");
+      }
+      const subtotal = parseCsvMoney(r[10]);
+      const boxes = Number(r[11]) || 0;
+      const fee = parseCsvMoney(r[12]);
+      const disc = parseCsvMoney(r[13]);
+      const total = parseCsvMoney(r[14]);
+      const oid = String(r[16] || "").trim() || `csv_${dateStr.replace(/-/g, "")}_${numClean || idx}`;
+      const createdAt = parseCsvOrderTimestamp(dateStr, timeStr, oid, "");
+      converted.push({
+        id: oid,
+        source,
+        orderNumber: numClean && numClean !== "-" ? Number(numClean) : "",
+        customerName,
+        customerNote,
+        orderType: oType,
+        status,
+        paymentMethod,
+        paymentRef,
+        subtotal,
+        takeoutBoxes: boxes,
+        takeoutFee: fee,
+        discount: disc,
+        total,
+        items: parseCsvItemsList(r[9], true, subtotal),
+        createdAt,
+        updatedAt: createdAt,
+        dateStr
+      });
+    });
+    return converted;
+  }
+
+  async function pullBestSellersFromGoogleSheet(alsoPullTransactions) {
+    if (IS_MOCK || !sheetsConfig.webhookUrl || !navigator.onLine) return { pulledOrders: 0 };
+    try {
+      const sep = sheetsConfig.webhookUrl.includes("?") ? "&" : "?";
+      const url = alsoPullTransactions
+        ? `${sheetsConfig.webhookUrl}${sep}includeOrders=1`
+        : sheetsConfig.webhookUrl;
+      const res = await fetch(url, { method: "GET", mode: "cors", redirect: "follow" });
+      if (!res.ok) return { pulledOrders: 0 };
+      const data = await res.json();
+      let pulledOrders = 0;
+      if (data && data.ok) {
+        if (Array.isArray(data.transactions) && data.transactions.length > 0) {
+          const parsed = convertSheetTxRowsToOrders(data.transactions);
+          const merged = mergeRemoteOrdersIntoLocal(parsed, true);
+          pulledOrders = merged.added;
+          if (merged.addedOrders.length > 0 && Cloud.isConfigured && staffUser) {
+            batchUpsertOrdersToCloud(merged.addedOrders, true).catch(() => {});
+          }
+        }
+        if (Array.isArray(data.bestSellers)) {
+          saveSheetsBestSellers(data.bestSellers);
+          refreshBestSellersAndSync(true);
+          renderMenuGrid();
+        }
+      }
+      return { pulledOrders };
+    } catch (e) {
+      return { pulledOrders: 0 };
+    }
+  }
+
+  async function syncOrdersToGoogleSheet(forceAll, requestTransactionsBack) {
     updateSheetsSyncUI();
     if (!sheetsConfig.webhookUrl) return { ok: false, error: "No Web App Sync URL configured." };
     if (!navigator.onLine) return { ok: false, error: "Tablet is offline — orders are queued and will sync automatically when Wi-Fi or data returns." };
@@ -4126,15 +4243,15 @@
 
     const isFullSweep = Boolean(forceAll);
     const toSync = getUnsyncedOrders(isFullSweep);
-    if (toSync.length === 0) {
+    if (toSync.length === 0 && !requestTransactionsBack) {
       if (isFullSweep) {
         sessionInitialFullSyncDone = true;
         saveSheetsSyncMeta({ lastFullSyncAt: Date.now() });
-        pullBestSellersFromGoogleSheet();
+        pullBestSellersFromGoogleSheet(true);
       }
       lastSheetsSyncFailed = false;
       updateSheetsSyncUI();
-      return { ok: true, synced: 0 };
+      return { ok: true, synced: 0, pulledFromSheets: 0 };
     }
 
     sheetsSyncInFlight = true;
@@ -4158,6 +4275,7 @@
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           syncSecret: sheetsConfig.syncSecret || "",
+          includeOrders: Boolean(requestTransactionsBack),
           orders: ordersPayload
         })
       };
@@ -4173,6 +4291,19 @@
       toSync.forEach((o) => {
         syncedMap[o.id] = getOrderVersionStamp(o);
       });
+
+      let pulledFromSheets = 0;
+      if (Array.isArray(data.transactions) && data.transactions.length > 0) {
+        const parsed = convertSheetTxRowsToOrders(data.transactions);
+        const merged = mergeRemoteOrdersIntoLocal(parsed, true);
+        pulledFromSheets = merged.added;
+        merged.addedOrders.forEach((ao) => {
+          syncedMap[ao.id] = getOrderVersionStamp(ao);
+        });
+        if (merged.addedOrders.length > 0 && Cloud.isConfigured && staffUser) {
+          batchUpsertOrdersToCloud(merged.addedOrders, true).catch(() => {});
+        }
+      }
       saveSheetsSyncedMap(syncedMap);
 
       if (Array.isArray(data.bestSellers)) {
@@ -4191,7 +4322,7 @@
       lastSheetsSyncFailed = false;
       sheetsSyncInFlight = false;
       updateSheetsSyncUI();
-      return data;
+      return Object.assign({}, data, { pulledFromSheets });
     } catch (err) {
       if (timeoutId) clearTimeout(timeoutId);
       lastSheetsSyncFailed = true;
@@ -4199,6 +4330,75 @@
       updateSheetsSyncUI(true);
       return { ok: false, error: err && err.name === "AbortError" ? "Connection timed out — will auto-retry on stable signal." : (err && err.message ? err.message : String(err)) };
     }
+  }
+
+  // Full 2-Way Central Data (Firebase Cloud) + Google Sheets Pull & Push Reconciliation
+  async function syncCentralDataAndSheets() {
+    if (!navigator.onLine) {
+      return { ok: false, error: "Tablet is currently offline. Turn on Wi-Fi or hotspot and press Sync again." };
+    }
+
+    let pulledCloud = 0;
+    let pulledSheets = 0;
+
+    // 1. Recover Google Sheets config from Central Cloud if tablet storage was reset
+    if (!sheetsConfig.webhookUrl && Cloud.isConfigured && staffUser && Cloud.fetchSheetsConfigFromServer) {
+      try {
+        const remoteCfg = await Cloud.fetchSheetsConfigFromServer();
+        if (remoteCfg && (remoteCfg.webhookUrl || remoteCfg.sheetUrl)) {
+          sheetsConfig = Object.assign({}, sheetsConfig, {
+            sheetUrl: remoteCfg.sheetUrl || sheetsConfig.sheetUrl || "",
+            webhookUrl: remoteCfg.webhookUrl || sheetsConfig.webhookUrl || "",
+            syncSecret: remoteCfg.syncSecret || sheetsConfig.syncSecret || ""
+          });
+          saveLocalSheetsConfig();
+          updateSheetsSyncUI();
+        }
+      } catch (e) {}
+    }
+
+    // 2. Pull ALL historical & recent orders from Firebase Central Data onto this tablet
+    if (Cloud.isConfigured && staffUser && Cloud.fetchAllOrdersFromServer) {
+      try {
+        const centralOrders = await Cloud.fetchAllOrdersFromServer();
+        if (Array.isArray(centralOrders) && centralOrders.length > 0) {
+          const merged = mergeRemoteOrdersIntoLocal(centralOrders, false);
+          pulledCloud = merged.added + merged.updated;
+        }
+      } catch (e) {}
+    }
+
+    // 3. Push any local-only or updated tablet orders up to Firebase Central Data
+    if (Cloud.isConfigured && staffUser && orders.length > 0) {
+      try {
+        await batchUpsertOrdersToCloud(orders, true);
+      } catch (e) {}
+    }
+
+    // 4. Reconcile 2-way with Google Sheets (pushes tablet/central orders & pulls any Sheets-only rows if present)
+    let sheetsRes = { ok: true, synced: 0 };
+    if (sheetsConfig.webhookUrl) {
+      sheetsRes = await syncOrdersToGoogleSheet(true, true);
+      pulledSheets = Number(sheetsRes.pulledFromSheets) || 0;
+    } else if (!Cloud.isConfigured || !staffUser) {
+      return {
+        ok: false,
+        needsSetup: true,
+        error: "Unlock your Staff PIN first (or connect Google Sheets) to pull Central Data."
+      };
+    }
+
+    renderSales();
+    renderOrders();
+    renderMenuGrid();
+
+    return {
+      ok: sheetsRes.ok !== false,
+      error: sheetsRes.error || "",
+      pulledCloud,
+      pulledSheets,
+      totalOrders: orders.filter((o) => o && o.status !== "pending_verification").length
+    };
   }
 
   function openSheetsSetupModal() {
@@ -4225,19 +4425,25 @@
   });
 
   document.getElementById("syncSheetsNowBtn").addEventListener("click", async () => {
-    if (!sheetsConfig.webhookUrl) {
+    const btn = document.getElementById("syncSheetsNowBtn");
+    btn.disabled = true;
+    btn.textContent = "🔄 Syncing Central Data...";
+    const res = await syncCentralDataAndSheets();
+    btn.disabled = false;
+    if (res.needsSetup && !sheetsConfig.webhookUrl) {
+      btn.textContent = "🔄 Sync";
       openSheetsSetupModal();
       return;
     }
-    const btn = document.getElementById("syncSheetsNowBtn");
-    btn.disabled = true;
-    btn.textContent = "🔄 Syncing...";
-    const res = await syncOrdersToGoogleSheet(true);
-    btn.disabled = false;
-    btn.textContent = "🔄 Sync";
     if (!res.ok) {
-      alert("Google Sheets sync note: " + res.error);
+      btn.textContent = "🔄 Sync";
+      alert("Sync note: " + res.error);
+      return;
     }
+    btn.textContent = `✓ Synced (${res.totalOrders || orders.length})`;
+    setTimeout(() => {
+      btn.textContent = "🔄 Sync";
+    }, 2600);
   });
 
   document.getElementById("openSheetsSetupBtn").addEventListener("click", openSheetsSetupModal);

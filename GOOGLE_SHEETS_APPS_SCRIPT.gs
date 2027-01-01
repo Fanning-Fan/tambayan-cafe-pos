@@ -121,7 +121,7 @@ function setupSheets() {
   } catch (e) {}
 }
 
-function doGet() {
+function doGet(e) {
   setupSheets();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const txSheet = ss.getSheetByName(TAB_TX);
@@ -135,12 +135,18 @@ function doGet() {
     }
   }
   const bestSellers = rebuildSummaries_(ss, existing.rows);
-  return jsonOut_({
+  const includeOrders = Boolean(e && e.parameter && String(e.parameter.includeOrders || "") === "1");
+  const payload = {
     ok: true,
     service: "Tambayan Cafe Google Sheets Live Dashboard Ready",
     tabs: [TAB_OVERVIEW, TAB_VISUALS, TAB_SUMMARY, TAB_TX, TAB_TOP],
+    totalRows: existing.rows.length,
     bestSellers: bestSellers
-  });
+  };
+  if (includeOrders) {
+    payload.transactions = existing.rows;
+  }
+  return jsonOut_(payload);
 }
 
 function doPost(e) {
@@ -225,12 +231,16 @@ function doPost(e) {
     writeTransactionsStyled_(txSheet, existingValues);
     const bestSellers = rebuildSummaries_(ss, existingValues);
 
-    return jsonOut_({
+    const out = {
       ok: true,
       synced: incomingOrders.length,
       totalRows: existingValues.length,
       bestSellers: bestSellers
-    });
+    };
+    if (body.includeOrders) {
+      out.transactions = existingValues;
+    }
+    return jsonOut_(out);
   } catch (err) {
     return jsonOut_({ ok: false, error: String(err && err.message ? err.message : err) });
   } finally {
