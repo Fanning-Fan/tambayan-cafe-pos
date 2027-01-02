@@ -10,18 +10,19 @@
   // Common BLE UART / ESC-POS GATT Service UUIDs used by ATP RP21, PT-210, ISSC, Rongta, Xprinter, GOOJPRT, JieLi & Nordic chips
   const BLE_PRINTER_SERVICES = [
     "000018f0-0000-1000-8000-00805f9b34fb", // Standard BLE POS Printer Service
-    "49535343-fe7d-4ae5-8fa9-9fafd205e455", // Microchip / ISSC Transparent UART (most common in RP21 / PT-210!)
+    "49535343-fe7d-4ae5-8fa9-9fafd205e455", // Microchip / ISSC Transparent UART (most common in RP21 / PT-210)
     "e7810a71-73ae-499d-8c15-faa9aef0c3f2", // Xprinter / Rongta / GOOJPRT BLE Printer
     "0000ff00-0000-1000-8000-00805f9b34fb", // JieLi / Generic 58mm BLE Printer
     "0000ffe0-0000-1000-8000-00805f9b34fb", // TI / HM-10 BLE Serial
     "0000ae30-0000-1000-8000-00805f9b34fb", // Portable Mini Thermal BLE
     "6e400001-b5a3-f393-e0a9-e50e24dcca9e", // Nordic UART Service (NUS)
-    "0000fee7-0000-1000-8000-00805f9b34fb"  // WeChat / Mini Printer BLE
+    "0000fee7-0000-1000-8000-00805f9b34fb"  // Mini Printer BLE
   ];
 
   const DEFAULT_CONFIG = {
     paperWidth: "58",            // "58" (ATP RP21: 32 chars, 384 dots) | "80" (48 chars, 576 dots)
     autoPrintMode: "off",        // "off" | "kitchen" | "receipt" | "both"
+    lastModalMode: "both",       // Remembers staff's last picked choice in the Print Modal
     feedLines: 4,                // Extra blank feed lines so RP21 manual tear teeth never cut text
     storeTitle: "TAMBAYAN CAFE",
     storeSubtitle: "Coffee • Matcha • Wings • Meals",
@@ -133,7 +134,6 @@
   // BLE & WebUSB HARDWARE TRANSPORT FOR ATP RP21 58MM PRINTER
   // =========================================================================
   async function discoverWritableBleCharacteristic(server) {
-    // 1. Try known printer services first
     for (let i = 0; i < BLE_PRINTER_SERVICES.length; i++) {
       try {
         const svc = await server.getPrimaryService(BLE_PRINTER_SERVICES[i]);
@@ -142,7 +142,6 @@
         if (writable) return writable;
       } catch (e) {}
     }
-    // 2. Fallback: inspect all primary services exposed by the printer
     if (typeof server.getPrimaryServices === "function") {
       const allSvcs = await server.getPrimaryServices();
       for (let i = 0; i < allSvcs.length; i++) {
@@ -176,7 +175,7 @@
     if (!navigator.bluetooth || typeof navigator.bluetooth.requestDevice !== "function") {
       throw new Error(
         isIOSDevice()
-          ? "Apple disables direct Web Bluetooth in iPad Safari / Home Screen apps. Use 'Send to iPad Printer App' (with free Thermer or Express Thermal Print app), OR open this POS inside the free 'Bluefy' browser app for 1-tap direct Bluetooth!"
+          ? "Apple disables direct Web Bluetooth in iPad Safari / Home Screen apps. Tap 'Print via Printer App' (with free Thermer or Express Thermal Print app), OR open this POS inside the free 'Bluefy' browser app for 1-tap direct Bluetooth!"
           : "Web Bluetooth is not supported in this browser. Please use Google Chrome or Microsoft Edge."
       );
     }
@@ -214,7 +213,7 @@
 
   async function connectUSB() {
     if (!navigator.usb || typeof navigator.usb.requestDevice !== "function") {
-      throw new Error("Direct WebUSB is only available in Chrome / Edge on Windows, Mac, or Android OTG. You can also use '58mm System / USB Driver Print' below.");
+      throw new Error("Direct WebUSB is only available in Chrome / Edge on Windows, Mac, or Android OTG. You can also use 'Browser / USB Print' instead.");
     }
 
     const device = await navigator.usb.requestDevice({ filters: [] });
@@ -235,7 +234,7 @@
         if (outEp) {
           foundIface = iface.interfaceNumber;
           foundEp = outEp.endpointNumber;
-          if (alt.interfaceClass === 7) break; // USB Printer class 7 preferred
+          if (alt.interfaceClass === 7) break;
         }
       }
       if (foundIface !== null) break;
@@ -243,7 +242,7 @@
 
     if (foundIface === null || foundEp === null) {
       try { await device.close(); } catch (e) {}
-      throw new Error("No USB bulk print endpoint found on selected device. Note: On Windows, if a printer driver claims USB, use '58mm System / USB Driver Print' or Zadig WinUSB.");
+      throw new Error("No USB bulk print endpoint found on selected device.");
     }
 
     await device.claimInterface(foundIface);
@@ -278,12 +277,10 @@
   async function writeRawEscPosBytes(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length === 0) return;
 
-    // 1. Try active or reconnectable Bluetooth printer first
     if (btDevice && (!btCharacteristic || !(btDevice.gatt && btDevice.gatt.connected))) {
       await connectExistingBtDevice();
     }
     if (btDevice && btDevice.gatt && btDevice.gatt.connected && btCharacteristic) {
-      // Chunk into 96-byte BLE packets with 18ms pacing so ATP RP21's BLE receive buffer never drops lines
       const CHUNK_SIZE = 96;
       const canNoResp = Boolean(btCharacteristic.properties && btCharacteristic.properties.writeWithoutResponse && typeof btCharacteristic.writeValueWithoutResponse === "function");
       const canWithResp = Boolean(btCharacteristic.properties && btCharacteristic.properties.write);
@@ -303,7 +300,6 @@
       return "bluetooth";
     }
 
-    // 2. Try active WebUSB printer
     if (usbDevice && usbDevice.opened && usbEndpointNumber !== null) {
       const CHUNK_SIZE = 512;
       for (let offset = 0; offset < bytes.length; offset += CHUNK_SIZE) {
@@ -317,7 +313,7 @@
   }
 
   // =========================================================================
-  // 58MM / 80MM TEXT FORMATTING & STRUCTURED TICKET BUILDER
+  // SEMANTIC TICKET DOCUMENT BUILDER (ZERO BORDER BLEED ACROSS HTML/PNG/ESCPOS)
   // =========================================================================
   function getCols() {
     return config.paperWidth === "80" ? 48 : 32;
@@ -371,53 +367,51 @@
     return "Discount";
   }
 
-  function wrapTextLines(text, maxWidth, indentStr) {
+  function wrapFixedCols(text, maxWidth, indentStr) {
     const clean = String(text || "").trim();
     if (!clean) return [];
     const indent = indentStr || "";
     const words = clean.split(/\s+/);
     const lines = [];
-    let current = indent;
-    const availFirst = maxWidth;
-    const availNext = Math.max(8, maxWidth - indent.length);
+    let current = "";
 
-    words.forEach((word, idx) => {
-      const limit = lines.length === 0 ? availFirst : indent.length + availNext;
-      const sep = current === indent ? "" : " ";
-      if ((current + sep + word).length <= limit) {
-        current = current + sep + word;
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i];
+      const prefix = lines.length === 0 ? "" : indent;
+      const limit = maxWidth;
+      const candidate = current ? `${current} ${word}` : `${prefix}${word}`;
+      if (candidate.length <= limit) {
+        current = candidate;
       } else {
-        if (current.trim()) lines.push(current);
-        if ((indent + word).length > maxWidth) {
+        if (current) lines.push(current);
+        const nextPrefix = lines.length === 0 ? "" : indent;
+        if ((nextPrefix + word).length > limit) {
           let rem = word;
           while (rem.length > 0) {
-            const sliceLen = Math.max(4, maxWidth - indent.length);
-            lines.push(indent + rem.slice(0, sliceLen));
-            rem = rem.slice(sliceLen);
+            const pfx = lines.length === 0 ? "" : indent;
+            const take = Math.max(4, limit - pfx.length);
+            lines.push(pfx + rem.slice(0, take));
+            rem = rem.slice(take);
           }
-          current = indent;
+          current = "";
         } else {
-          current = indent + word;
+          current = nextPrefix + word;
         }
       }
-      if (idx === words.length - 1 && current.trim()) {
-        lines.push(current);
-      }
-    });
+    }
+    if (current) lines.push(current);
     return lines;
   }
 
-  function twoColumnLines(leftText, rightText, cols) {
+  function twoColumnFixedCols(leftText, rightText, cols) {
     const right = String(rightText || "").trim();
     const left = String(leftText || "").trim();
-    if (!right) return wrapTextLines(left, cols, "");
+    if (!right) return wrapFixedCols(left, cols, "");
     const minGap = 1;
-    const maxLeftFirst = cols - right.length - minGap;
-    if (left.length <= maxLeftFirst) {
-      const spaces = " ".repeat(Math.max(1, cols - left.length - right.length));
-      return [left + spaces + right];
+    if (left.length + minGap + right.length <= cols) {
+      return [left + " ".repeat(cols - left.length - right.length) + right];
     }
-    const wrapped = wrapTextLines(left, cols, "  ");
+    const wrapped = wrapFixedCols(left, cols, "  ");
     if (wrapped.length === 0) return [right.padStart(cols, " ")];
     const last = wrapped[wrapped.length - 1];
     if (last.length + minGap + right.length <= cols) {
@@ -428,39 +422,36 @@
     return wrapped;
   }
 
-  // Structured line schema used identically across ESC/POS, 384px Canvas PNG, and 58mm HTML Print:
-  // { kind: "text"|"hr"|"feed"|"cutgap", text, align: "left"|"center", bold, size: "normal"|"tall"|"big"|"small", invert }
-  function buildKitchenLines(order, useVisualCurrency) {
-    const cols = getCols();
-    const lines = [];
+  // Semantic node types:
+  // - { kind: "text", text, align: "left"|"center", bold, size: "normal"|"tall"|"big"|"small", invert, indent: 0|1|2 }
+  // - { kind: "row", left, right, bold, size: "normal"|"tall" }
+  // - { kind: "hr", char: "-"|"=" }
+  function buildKitchenNodes(order) {
+    const nodes = [];
     const ordNum = order && order.orderNumber ? `#${order.orderNumber}` : (order && order.isDraft ? "DRAFT" : "#NEW");
     const oType = String((order && order.orderType) || "Dine-In").toUpperCase();
     const cust = String((order && order.customerName) || "Walk-in").trim();
     const dt = formatOrderDateTime(order && order.createdAt);
-    const channel = order && order.source === "qr" ? "QR Phone Order" : "Counter POS";
+    const channel = order && order.source === "qr" ? "QR Phone" : "Counter";
     const boxCount = (order && order.takeoutBoxes) || (order && order.takeoutFee ? Math.round(order.takeoutFee / BOX_UNIT_PRICE) : 0);
 
-    lines.push({ kind: "text", text: "*** KITCHEN ORDER ***", align: "center", bold: true, size: "normal" });
-    lines.push({ kind: "text", text: `${ordNum} - ${oType}`, align: "center", bold: true, size: "big", invert: oType === "TAKEOUT" });
-    lines.push({ kind: "hr", char: "=" });
-    lines.push({ kind: "text", text: `CUST: ${cust}`, align: "left", bold: true, size: "tall" });
-    lines.push({ kind: "text", text: `${dt.timePart} | ${dt.datePart} (${channel})`, align: "left", bold: false, size: "normal" });
+    nodes.push({ kind: "text", text: "KITCHEN ORDER SLIP", align: "center", bold: true, size: "normal" });
+    nodes.push({ kind: "text", text: `${ordNum} • ${oType}`, align: "center", bold: true, size: "big", invert: oType === "TAKEOUT" });
+    nodes.push({ kind: "hr", char: "=" });
+    nodes.push({ kind: "text", text: `Customer: ${cust}`, align: "left", bold: true, size: "tall" });
+    nodes.push({ kind: "row", left: `${dt.timePart} (${dt.datePart})`, right: channel, bold: false, size: "small" });
 
     if (oType === "TAKEOUT" && boxCount > 0) {
-      lines.push({ kind: "text", text: `PACK: ${boxCount}x TAKEOUT BOX`, align: "left", bold: true, size: "normal" });
+      nodes.push({ kind: "text", text: `PACK IN: ${boxCount}x TAKEOUT BOX`, align: "left", bold: true, size: "normal" });
     }
     if (order && order.spotNote) {
-      wrapTextLines(`SPOT: ${order.spotNote}`, cols, "  ").forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "left", bold: true, size: "normal" })
-      );
+      nodes.push({ kind: "text", text: `SPOT: ${order.spotNote}`, align: "left", bold: true, size: "normal" });
     }
     if (order && order.customerNote) {
-      wrapTextLines(`NOTE: ${order.customerNote}`, cols, "  ").forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "left", bold: true, size: "normal" })
-      );
+      nodes.push({ kind: "text", text: `NOTE: ${order.customerNote}`, align: "left", bold: true, size: "normal" });
     }
 
-    lines.push({ kind: "hr", char: "=" });
+    nodes.push({ kind: "hr", char: "=" });
 
     const items = Array.isArray(order && order.items) ? order.items : [];
     let totalUnits = 0;
@@ -468,39 +459,32 @@
       const qty = Math.max(1, Number(it.qty) || 1);
       totalUnits += qty;
       const itemSize = config.kitchenLargeItems !== false ? "tall" : "normal";
-      wrapTextLines(`${qty}x ${it.name}`, cols, "   ").forEach((ln) => {
-        lines.push({ kind: "text", text: ln, align: "left", bold: true, size: itemSize });
-      });
+      nodes.push({ kind: "text", text: `${qty}x ${it.name}`, align: "left", bold: true, size: itemSize, indent: 0 });
 
       const mods = Array.isArray(it.mods) ? it.mods : [];
       mods.forEach((m) => {
         const cleanMod = stripPriceTagFromMod(m);
         if (!cleanMod) return;
-        wrapTextLines(`  - ${cleanMod}`, cols, "    ").forEach((ln) => {
-          lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" });
-        });
+        nodes.push({ kind: "text", text: `• ${cleanMod}`, align: "left", bold: false, size: "normal", indent: 1 });
       });
 
       if (it.note && String(it.note).trim()) {
-        wrapTextLines(`  >> NOTE: ${String(it.note).trim()}`, cols, "     ").forEach((ln) => {
-          lines.push({ kind: "text", text: ln, align: "left", bold: true, size: "normal" });
-        });
+        nodes.push({ kind: "text", text: `>> Note: ${String(it.note).trim()}`, align: "left", bold: true, size: "normal", indent: 1 });
       }
 
       if (idx < items.length - 1) {
-        lines.push({ kind: "hr", char: "-" });
+        nodes.push({ kind: "hr", char: "-" });
       }
     });
 
-    lines.push({ kind: "hr", char: "=" });
-    lines.push({ kind: "text", text: `TOTAL ITEMS TO PREP: ${totalUnits}`, align: "center", bold: true, size: "normal" });
-    return lines;
+    nodes.push({ kind: "hr", char: "=" });
+    nodes.push({ kind: "row", left: "TOTAL ITEMS TO PREP", right: String(totalUnits), bold: true, size: "normal" });
+    return nodes;
   }
 
-  function buildReceiptLines(order, useVisualCurrency) {
-    const cols = getCols();
+  function buildReceiptNodes(order, useVisualCurrency) {
     const money = useVisualCurrency ? fmtVisualMoney : fmtAsciiMoney;
-    const lines = [];
+    const nodes = [];
     const title = String(config.storeTitle || "TAMBAYAN CAFE").trim();
     const sub = String(config.storeSubtitle || "").trim();
     const headNote = String(config.storeHeaderNote || "").trim();
@@ -511,27 +495,19 @@
     const cust = String((order && order.customerName) || "Walk-in").trim();
     const dt = formatOrderDateTime(order && order.createdAt);
 
-    lines.push({ kind: "text", text: title, align: "center", bold: true, size: title.length <= Math.floor(cols / 2) ? "big" : "tall" });
+    nodes.push({ kind: "text", text: title, align: "center", bold: true, size: "big" });
     if (sub) {
-      wrapTextLines(sub, cols, "").forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "center", bold: false, size: "normal" })
-      );
+      nodes.push({ kind: "text", text: sub, align: "center", bold: false, size: "small" });
     }
     if (headNote) {
-      wrapTextLines(headNote, cols, "").forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "center", bold: false, size: "normal" })
-      );
+      nodes.push({ kind: "text", text: headNote, align: "center", bold: false, size: "small" });
     }
 
-    lines.push({ kind: "hr", char: "-" });
-    twoColumnLines(`Order ${ordNum}`, `[${oType}]`, cols).forEach((ln) =>
-      lines.push({ kind: "text", text: ln, align: "left", bold: true, size: "normal" })
-    );
-    wrapTextLines(`Customer: ${cust}`, cols, "  ").forEach((ln) =>
-      lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" })
-    );
-    lines.push({ kind: "text", text: `Date: ${dt.full}`, align: "left", bold: false, size: "normal" });
-    lines.push({ kind: "hr", char: "-" });
+    nodes.push({ kind: "hr", char: "-" });
+    nodes.push({ kind: "row", left: `Order ${ordNum}`, right: oType, bold: true, size: "normal" });
+    nodes.push({ kind: "text", text: `Customer: ${cust}`, align: "left", bold: false, size: "normal" });
+    nodes.push({ kind: "text", text: `Date: ${dt.full}`, align: "left", bold: false, size: "small" });
+    nodes.push({ kind: "hr", char: "-" });
 
     const items = Array.isArray(order && order.items) ? order.items : [];
     let itemCount = 0;
@@ -544,26 +520,20 @@
       itemCount += qty;
       calcSubtotal += lineTotal;
 
-      twoColumnLines(`${qty}x ${it.name}`, money(lineTotal), cols).forEach((ln) => {
-        lines.push({ kind: "text", text: ln, align: "left", bold: true, size: "normal" });
-      });
+      nodes.push({ kind: "row", left: `${qty}x ${it.name}`, right: money(lineTotal), bold: true, size: "normal" });
       if (qty > 1) {
-        lines.push({ kind: "text", text: `   ${qty} @ ${money(unit)}`, align: "left", bold: false, size: "normal" });
+        nodes.push({ kind: "text", text: `${qty} @ ${money(unit)} each`, align: "left", bold: false, size: "small", indent: 1 });
       }
       (it.mods || []).forEach((m) => {
         const modText = useVisualCurrency ? String(m) : toAsciiSafe(m);
-        wrapTextLines(`   - ${modText}`, cols, "     ").forEach((ln) => {
-          lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" });
-        });
+        nodes.push({ kind: "text", text: `- ${modText}`, align: "left", bold: false, size: "small", indent: 1 });
       });
       if (it.note && String(it.note).trim()) {
-        wrapTextLines(`   * Note: ${String(it.note).trim()}`, cols, "     ").forEach((ln) => {
-          lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" });
-        });
+        nodes.push({ kind: "text", text: `* Note: ${String(it.note).trim()}`, align: "left", bold: false, size: "small", indent: 1 });
       }
     });
 
-    lines.push({ kind: "hr", char: "-" });
+    nodes.push({ kind: "hr", char: "-" });
 
     const subtotal = typeof (order && order.subtotal) === "number" ? order.subtotal : calcSubtotal;
     const takeoutFee = Number(order && order.takeoutFee) || 0;
@@ -571,69 +541,53 @@
     const discount = Number(order && order.discount) || 0;
     const total = typeof (order && order.total) === "number" ? order.total : Math.max(0, subtotal + takeoutFee - discount);
 
-    twoColumnLines(`Subtotal (${itemCount} ${itemCount === 1 ? "item" : "items"})`, money(subtotal), cols).forEach((ln) =>
-      lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" })
-    );
+    nodes.push({ kind: "row", left: `Subtotal (${itemCount} ${itemCount === 1 ? "item" : "items"})`, right: money(subtotal), bold: false, size: "normal" });
     if (takeoutFee > 0) {
-      twoColumnLines(`Takeout Box (${boxCount}x${money(BOX_UNIT_PRICE)})`, `+${money(takeoutFee)}`, cols).forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" })
-      );
+      nodes.push({ kind: "row", left: `Takeout Box (${boxCount}x${money(BOX_UNIT_PRICE)})`, right: `+${money(takeoutFee)}`, bold: false, size: "normal" });
     }
     if (discount > 0) {
-      twoColumnLines(discountLabelForOrder(order), `-${money(discount)}`, cols).forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" })
-      );
+      nodes.push({ kind: "row", left: discountLabelForOrder(order), right: `-${money(discount)}`, bold: false, size: "normal" });
     }
 
-    lines.push({ kind: "hr", char: "=" });
-    twoColumnLines("TOTAL", money(total), cols).forEach((ln) =>
-      lines.push({ kind: "text", text: ln, align: "left", bold: true, size: "tall" })
-    );
-    lines.push({ kind: "hr", char: "-" });
+    nodes.push({ kind: "hr", char: "=" });
+    nodes.push({ kind: "row", left: "TOTAL", right: money(total), bold: true, size: "tall" });
+    nodes.push({ kind: "hr", char: "-" });
 
     const payMethod = String((order && order.paymentMethod) || "Cash");
     const payRef = String((order && order.paymentRef) || "").trim();
-    twoColumnLines("Payment", payRef ? `${payMethod} (${payRef})` : payMethod, cols).forEach((ln) =>
-      lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" })
-    );
+    nodes.push({ kind: "row", left: "Payment", right: payRef ? `${payMethod} (${payRef})` : payMethod, bold: false, size: "normal" });
 
     if (payMethod === "Cash" && Number(order && order.cashTendered) > 0) {
-      twoColumnLines("Cash Tendered", money(order.cashTendered), cols).forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "left", bold: false, size: "normal" })
-      );
-      twoColumnLines("Change", money(order.changeDue || 0), cols).forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "left", bold: true, size: "normal" })
-      );
+      nodes.push({ kind: "row", left: "Cash Tendered", right: money(order.cashTendered), bold: false, size: "normal" });
+      nodes.push({ kind: "row", left: "Change", right: money(order.changeDue || 0), bold: true, size: "normal" });
     }
 
     if (order && (order.status === "voided" || order.status === "declined")) {
-      lines.push({ kind: "hr", char: "=" });
-      lines.push({ kind: "text", text: "*** VOIDED ORDER ***", align: "center", bold: true, size: "tall" });
+      nodes.push({ kind: "hr", char: "=" });
+      nodes.push({ kind: "text", text: "*** VOIDED ORDER ***", align: "center", bold: true, size: "tall" });
     }
 
-    lines.push({ kind: "hr", char: "-" });
+    nodes.push({ kind: "hr", char: "-" });
     if (footer) {
-      wrapTextLines(footer, cols, "").forEach((ln) =>
-        lines.push({ kind: "text", text: ln, align: "center", bold: false, size: "normal" })
-      );
+      nodes.push({ kind: "text", text: footer, align: "center", bold: false, size: "small" });
     }
-    lines.push({ kind: "text", text: "Order Slip / Customer Copy", align: "center", bold: false, size: "small" });
+    nodes.push({ kind: "text", text: "Customer Receipt Copy", align: "center", bold: false, size: "small" });
 
-    return lines;
+    return nodes;
   }
 
   function buildStructuredDocument(order, mode, useVisualCurrency) {
     const cleanMode = mode === "kitchen" || mode === "receipt" || mode === "both" ? mode : "both";
     if (cleanMode === "kitchen") {
-      return { sections: [{ type: "kitchen", lines: buildKitchenLines(order, useVisualCurrency) }] };
+      return { sections: [{ type: "kitchen", badge: "🍳 Kitchen Order Slip", nodes: buildKitchenNodes(order) }] };
     }
     if (cleanMode === "receipt") {
-      return { sections: [{ type: "receipt", lines: buildReceiptLines(order, useVisualCurrency) }] };
+      return { sections: [{ type: "receipt", badge: "🧾 Customer Receipt", nodes: buildReceiptNodes(order, useVisualCurrency) }] };
     }
     return {
       sections: [
-        { type: "receipt", lines: buildReceiptLines(order, useVisualCurrency) },
-        { type: "kitchen", lines: buildKitchenLines(order, useVisualCurrency) }
+        { type: "receipt", badge: "🧾 Customer Receipt", nodes: buildReceiptNodes(order, useVisualCurrency) },
+        { type: "kitchen", badge: "🍳 Kitchen Order Slip", nodes: buildKitchenNodes(order) }
       ]
     };
   }
@@ -643,6 +597,7 @@
   // =========================================================================
   function buildEscPosBytes(order, mode) {
     const cols = getCols();
+    const halfCols = Math.floor(cols / 2);
     const doc = buildStructuredDocument(order, mode, false);
     const out = [];
     const encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
@@ -661,54 +616,59 @@
       }
     };
 
-    // ESC @ (Initialize printer) + ESC 2 (Default line spacing)
-    pushBytes(0x1b, 0x40);
-    pushBytes(0x1b, 0x32);
+    pushBytes(0x1b, 0x40); // ESC @ Init
+    pushBytes(0x1b, 0x32); // ESC 2 Default line spacing
 
     doc.sections.forEach((sec, secIdx) => {
-      sec.lines.forEach((ln) => {
-        if (ln.kind === "hr") {
-          pushBytes(0x1b, 0x61, 0x00); // Left
-          pushBytes(0x1b, 0x45, 0x00); // Bold off
-          pushBytes(0x1d, 0x21, 0x00); // Normal size
-          pushBytes(0x1d, 0x42, 0x00); // Invert off
-          pushAsciiLine((ln.char || "-").repeat(cols));
+      sec.nodes.forEach((nd) => {
+        if (nd.kind === "hr") {
+          pushBytes(0x1b, 0x61, 0x00, 0x1b, 0x45, 0x00, 0x1d, 0x21, 0x00, 0x1d, 0x42, 0x00);
+          pushAsciiLine((nd.char || "-").repeat(cols));
           return;
         }
-        if (ln.kind === "text") {
-          const alignByte = ln.align === "center" ? 0x01 : ln.align === "right" ? 0x02 : 0x00;
+        if (nd.kind === "row") {
+          pushBytes(0x1b, 0x61, 0x00);
+          pushBytes(0x1b, 0x45, nd.bold ? 0x01 : 0x00);
+          pushBytes(0x1d, 0x21, nd.size === "tall" ? 0x01 : 0x00);
+          twoColumnFixedCols(toAsciiSafe(nd.left), toAsciiSafe(nd.right), cols).forEach((ln) => pushAsciiLine(ln));
+          return;
+        }
+        if (nd.kind === "text") {
+          const alignByte = nd.align === "center" ? 0x01 : nd.align === "right" ? 0x02 : 0x00;
           pushBytes(0x1b, 0x61, alignByte);
-          pushBytes(0x1b, 0x45, ln.bold ? 0x01 : 0x00);
+          pushBytes(0x1b, 0x45, nd.bold ? 0x01 : 0x00);
 
-          let textToPrint = toAsciiSafe(ln.text);
-          if (ln.size === "big") {
-            const halfCols = Math.floor(cols / 2);
-            if (textToPrint.length <= halfCols) {
-              pushBytes(0x1d, 0x21, 0x11); // Double width + double height
+          const indentPrefix = nd.indent === 2 ? "    " : nd.indent === 1 ? "  " : "";
+          const rawAscii = indentPrefix + toAsciiSafe(nd.text);
+          const padReserve = nd.invert ? 2 : 0;
+
+          let useDoubleWidth = false;
+          if (nd.size === "big" && rawAscii.length + padReserve <= halfCols) {
+            useDoubleWidth = true;
+            pushBytes(0x1d, 0x21, 0x11); // 2x width + 2x height
+          } else if (nd.size === "big" || nd.size === "tall") {
+            pushBytes(0x1d, 0x21, 0x01); // 2x height (full 32-col width)
+          } else {
+            pushBytes(0x1d, 0x21, 0x00); // Normal Font A (32-col width)
+          }
+
+          const maxCols = (useDoubleWidth ? halfCols : cols) - padReserve;
+          const wrapped = wrapFixedCols(rawAscii, Math.max(8, maxCols), indentPrefix + (nd.align === "center" ? "" : "  "));
+          wrapped.forEach((ln) => {
+            if (nd.invert) {
+              pushBytes(0x1d, 0x42, 0x01);
+              pushAsciiLine(` ${ln} `);
+              pushBytes(0x1d, 0x42, 0x00);
             } else {
-              pushBytes(0x1d, 0x21, 0x01); // Double height (fits full 32 chars!)
+              pushAsciiLine(ln);
             }
-          } else if (ln.size === "tall") {
-            pushBytes(0x1d, 0x21, 0x01);   // Double height, standard 32-col width
-          } else {
-            pushBytes(0x1d, 0x21, 0x00);   // Standard Font A (12x24, 32 cols on 58mm)
-          }
-
-          if (ln.invert) {
-            pushBytes(0x1d, 0x42, 0x01);
-            pushAsciiLine(` ${textToPrint} `);
-            pushBytes(0x1d, 0x42, 0x00);
-          } else {
-            pushAsciiLine(textToPrint);
-          }
+          });
         }
       });
 
-      // Reset styles after section
       pushBytes(0x1d, 0x21, 0x00, 0x1b, 0x45, 0x00, 0x1d, 0x42, 0x00, 0x1b, 0x61, 0x01);
 
       if (secIdx < doc.sections.length - 1) {
-        // Feed tear gap between Customer Receipt and Kitchen Order Slip!
         pushAsciiLine("");
         pushAsciiLine("");
         pushAsciiLine("- - - TEAR FOR KITCHEN - - -");
@@ -717,69 +677,137 @@
       }
     });
 
-    // Feed blank lines so ATP RP21 manual tear bar clears the bottom text cleanly
     const feedCount = Math.max(1, Math.min(8, Number(config.feedLines) || 4));
     for (let f = 0; f < feedCount; f++) {
       out.push(0x0a);
     }
-    // Partial cut command (harmless no-op on manual-tear RP21, auto-cuts if ever plugged into an 80mm cutter printer)
     pushBytes(0x1d, 0x56, 0x42, 0x00);
 
     return new Uint8Array(out);
   }
 
   // =========================================================================
-  // 2. 384PX MONOCHROME THERMAL CANVAS PNG (FOR iPAD SHARE SHEET -> THERMER)
+  // 2. 384PX PIXEL-MEASURED THERMAL CANVAS PNG (ZERO BORDER BLEED ON iPAD SHARE)
   // =========================================================================
+  function wrapCanvasTextPx(ctx, text, maxPx) {
+    const clean = String(text || "").trim();
+    if (!clean) return [];
+    const words = clean.split(/\s+/);
+    const lines = [];
+    let current = "";
+
+    for (let i = 0; i < words.length; i++) {
+      let word = words[i];
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxPx) {
+        current = candidate;
+      } else {
+        if (current) {
+          lines.push(current);
+          current = "";
+        }
+        if (ctx.measureText(word).width <= maxPx) {
+          current = word;
+        } else {
+          // Break ultra-long unbroken word cleanly by measured pixels
+          let chunk = "";
+          for (let c = 0; c < word.length; c++) {
+            const nextChunk = chunk + word[c];
+            if (ctx.measureText(nextChunk).width > maxPx && chunk) {
+              lines.push(chunk);
+              chunk = word[c];
+            } else {
+              chunk = nextChunk;
+            }
+          }
+          current = chunk;
+        }
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
   function renderThermalCanvas(order, mode) {
-    const dotWidth = config.paperWidth === "80" ? 576 : 384; // Exact 203 DPI thermal head dot width!
-    const cols = getCols();
+    const dotWidth = config.paperWidth === "80" ? 576 : 384;
+    const padX = 14;
+    const innerW = dotWidth - padX * 2;
     const doc = buildStructuredDocument(order, mode, true);
-    const padX = 10;
-    const monoStack = '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace';
-    const baseFontPx = Math.floor((dotWidth - padX * 2) / (cols * 0.61)); // ~19px on 384px 58mm roll
+    const fontStack = 'ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace';
+    const basePx = config.paperWidth === "80" ? 20 : 18;
+
+    const measureCanvas = document.createElement("canvas");
+    const mCtx = measureCanvas.getContext("2d");
+
+    const fontFor = (size, bold) => {
+      const px = size === "big" ? Math.round(basePx * 1.32) : size === "tall" ? Math.round(basePx * 1.14) : size === "small" ? Math.round(basePx * 0.88) : basePx;
+      const weight = bold || size === "big" || size === "tall" ? "800" : "600";
+      return { px, lineH: Math.round(px * 1.34), css: `${weight} ${px}px ${fontStack}` };
+    };
 
     const drawOps = [];
-    let y = 16;
+    let y = 18;
 
     doc.sections.forEach((sec, secIdx) => {
-      sec.lines.forEach((ln) => {
-        if (ln.kind === "hr") {
-          const isDouble = ln.char === "=";
+      sec.nodes.forEach((nd) => {
+        if (nd.kind === "hr") {
+          const isDouble = nd.char === "=";
           drawOps.push({ type: "hr", y: y + 6, double: isDouble });
-          y += isDouble ? 15 : 12;
+          y += isDouble ? 15 : 13;
           return;
         }
-        if (ln.kind === "text") {
-          const isBig = ln.size === "big";
-          const isTall = ln.size === "tall";
-          const isSmall = ln.size === "small";
-          const fontPx = isBig ? Math.round(baseFontPx * 1.45) : isTall ? Math.round(baseFontPx * 1.18) : isSmall ? Math.round(baseFontPx * 0.85) : baseFontPx;
-          const lineH = Math.round(fontPx * (isBig || isTall ? 1.38 : 1.3));
-          drawOps.push({
-            type: "text",
-            text: ln.text,
-            align: ln.align || "left",
-            bold: Boolean(ln.bold || isBig || isTall),
-            invert: Boolean(ln.invert),
-            fontPx,
-            y,
-            lineH
+        if (nd.kind === "row") {
+          const f = fontFor(nd.size || "normal", nd.bold);
+          mCtx.font = f.css;
+          const rightTxt = String(nd.right || "").trim();
+          const rightW = rightTxt ? Math.ceil(mCtx.measureText(rightTxt).width) + 12 : 0;
+          const leftMaxW = Math.max(80, innerW - rightW);
+          const leftLines = wrapCanvasTextPx(mCtx, nd.left || "", leftMaxW);
+          if (leftLines.length === 0 && rightTxt) leftLines.push("");
+
+          leftLines.forEach((ln, idx) => {
+            drawOps.push({
+              type: "rowLine",
+              fontCss: f.css,
+              left: ln,
+              right: idx === 0 ? rightTxt : "",
+              y
+            });
+            y += f.lineH;
           });
-          y += lineH;
+          return;
+        }
+        if (nd.kind === "text") {
+          const f = fontFor(nd.size || "normal", nd.bold);
+          mCtx.font = f.css;
+          const indentPx = nd.indent === 2 ? 24 : nd.indent === 1 ? 14 : 0;
+          const availW = Math.max(80, innerW - indentPx - (nd.invert ? 16 : 0));
+          const wrapped = wrapCanvasTextPx(mCtx, nd.text || "", availW);
+          wrapped.forEach((ln) => {
+            drawOps.push({
+              type: "textLine",
+              fontCss: f.css,
+              text: ln,
+              align: nd.align || "left",
+              invert: Boolean(nd.invert),
+              indentPx,
+              lineH: f.lineH,
+              y
+            });
+            y += f.lineH + (nd.invert ? 4 : 0);
+          });
         }
       });
 
       if (secIdx < doc.sections.length - 1) {
-        y += 18;
+        y += 16;
         drawOps.push({ type: "tear", y });
         y += 34;
       }
     });
 
-    // Bottom tear feed margin
     const feedCount = Math.max(1, Math.min(8, Number(config.feedLines) || 4));
-    y += 12 + feedCount * 14;
+    y += 12 + feedCount * 12;
 
     const canvas = document.createElement("canvas");
     canvas.width = dotWidth;
@@ -793,7 +821,7 @@
     drawOps.forEach((op) => {
       if (op.type === "hr") {
         ctx.strokeStyle = "#000000";
-        ctx.lineWidth = op.double ? 2.2 : 1.4;
+        ctx.lineWidth = op.double ? 2.2 : 1.3;
         if (!op.double) ctx.setLineDash([5, 4]);
         else ctx.setLineDash([]);
         ctx.beginPath();
@@ -813,33 +841,44 @@
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.fillStyle = "#ffffff";
-        ctx.fillRect(dotWidth / 2 - 74, op.y - 2, 148, 20);
+        ctx.fillRect(dotWidth / 2 - 78, op.y - 2, 156, 20);
         ctx.fillStyle = "#000000";
-        ctx.font = `bold 13px ${monoStack}`;
+        ctx.font = `800 13px ${fontStack}`;
         ctx.textAlign = "center";
         ctx.fillText("✂ TEAR FOR KITCHEN ✂", dotWidth / 2, op.y + 1);
         return;
       }
-      if (op.type === "text") {
-        const weight = op.bold ? "900" : "600";
-        ctx.font = `${weight} ${op.fontPx}px ${monoStack}`;
+      if (op.type === "rowLine") {
+        ctx.font = op.fontCss;
+        ctx.fillStyle = "#000000";
+        if (op.left) {
+          ctx.textAlign = "left";
+          ctx.fillText(op.left, padX, op.y + 1);
+        }
+        if (op.right) {
+          ctx.textAlign = "right";
+          ctx.fillText(op.right, dotWidth - padX, op.y + 1);
+        }
+        return;
+      }
+      if (op.type === "textLine") {
+        ctx.font = op.fontCss;
         if (op.invert) {
           ctx.fillStyle = "#000000";
-          ctx.fillRect(padX, op.y - 1, dotWidth - padX * 2, op.lineH);
+          ctx.fillRect(padX, op.y, innerW, op.lineH + 2);
           ctx.fillStyle = "#ffffff";
         } else {
           ctx.fillStyle = "#000000";
         }
-
         if (op.align === "center") {
           ctx.textAlign = "center";
-          ctx.fillText(op.text, dotWidth / 2, op.y + 1, dotWidth - padX * 2);
+          ctx.fillText(op.text, dotWidth / 2, op.y + 2);
         } else if (op.align === "right") {
           ctx.textAlign = "right";
-          ctx.fillText(op.text, dotWidth - padX, op.y + 1, dotWidth - padX * 2);
+          ctx.fillText(op.text, dotWidth - padX, op.y + 1);
         } else {
           ctx.textAlign = "left";
-          ctx.fillText(op.text, padX, op.y + 1, dotWidth - padX * 2);
+          ctx.fillText(op.text, padX + (op.indentPx || 0), op.y + 1);
         }
       }
     });
@@ -847,7 +886,6 @@
     return canvas;
   }
 
-  // Synchronous File builder from canvas so iPadOS 16.7 navigator.share() never loses user-gesture activation!
   function canvasToPngFileSync(canvas, filename) {
     const dataUrl = canvas.toDataURL("image/png");
     const parts = dataUrl.split(",");
@@ -873,7 +911,6 @@
       return "shared";
     }
 
-    // Fallback: download PNG
     const link = document.createElement("a");
     link.href = canvas.toDataURL("image/png");
     link.download = filename;
@@ -892,7 +929,7 @@
   }
 
   // =========================================================================
-  // 3. 58MM HTML PREVIEW & BROWSER / USB SYSTEM PRINT RENDERER
+  // 3. FLEXBOX-BOUNDED 58MM HTML PREVIEW & BROWSER PRINT (ZERO BORDER BLEED)
   // =========================================================================
   function escapeHtml(s) {
     return String(s || "")
@@ -905,29 +942,45 @@
   function renderPreviewHtml(order, mode, forSystemPrint) {
     const doc = buildStructuredDocument(order, mode, true);
     const widthCls = config.paperWidth === "80" ? "paper-80mm" : "paper-58mm";
+    const showBadges = !forSystemPrint && doc.sections.length > 1;
 
     const sectionsHtml = doc.sections.map((sec, secIdx) => {
-      const inner = sec.lines.map((ln) => {
-        if (ln.kind === "hr") {
-          return `<div class="tp-hr ${ln.char === "=" ? "tp-hr-double" : ""}"></div>`;
+      const badgeHtml = showBadges
+        ? `<div class="tp-section-tag">${escapeHtml(sec.badge)}</div>`
+        : "";
+      const inner = sec.nodes.map((nd) => {
+        if (nd.kind === "hr") {
+          return `<div class="tp-hr ${nd.char === "=" ? "tp-hr-double" : ""}"></div>`;
+        }
+        if (nd.kind === "row") {
+          const rowCls = [
+            "tp-row",
+            nd.bold ? "tp-bold" : "",
+            nd.size ? `tp-size-${nd.size}` : ""
+          ].filter(Boolean).join(" ");
+          return `<div class="${rowCls}">
+            <span class="tp-row-left">${escapeHtml(nd.left)}</span>
+            <span class="tp-row-right">${escapeHtml(nd.right)}</span>
+          </div>`;
         }
         const cls = [
           "tp-line",
-          `tp-align-${ln.align || "left"}`,
-          ln.bold ? "tp-bold" : "",
-          ln.size ? `tp-size-${ln.size}` : "",
-          ln.invert ? "tp-invert" : ""
+          `tp-align-${nd.align || "left"}`,
+          nd.bold ? "tp-bold" : "",
+          nd.size ? `tp-size-${nd.size}` : "",
+          nd.invert ? "tp-invert" : "",
+          nd.indent ? `tp-indent-${nd.indent}` : ""
         ].filter(Boolean).join(" ");
-        return `<div class="${cls}">${escapeHtml(ln.text)}</div>`;
+        return `<div class="${cls}">${escapeHtml(nd.text)}</div>`;
       }).join("");
 
       const tearDivider = secIdx < doc.sections.length - 1
         ? (forSystemPrint
             ? `<div class="tp-system-pagebreak">✂ - - - TEAR FOR KITCHEN - - - ✂</div>`
-            : `<div class="tp-tear-divider"><span>✂ TEAR FOR KITCHEN ✂</span></div>`)
+            : `<div class="tp-tear-divider"><span>✂ TEAR HERE FOR KITCHEN</span></div>`)
         : "";
 
-      return `<div class="tp-slip-section">${inner}</div>${tearDivider}`;
+      return `<div class="tp-slip-section">${badgeHtml}${inner}</div>${tearDivider}`;
     }).join("");
 
     return `<div class="tp-paper ${widthCls}">${sectionsHtml}</div>`;
@@ -956,9 +1009,9 @@
       id: "test_rp21",
       source: "pos",
       orderNumber: 88,
-      customerName: "Test Print (RP21)",
+      customerName: "Sample Order (RP21)",
       orderType: "Takeout",
-      customerNote: "58mm ATP RP21 alignment check",
+      customerNote: "58mm thermal slip preview",
       takeoutBoxes: 1,
       takeoutFee: 10,
       subtotal: 308,

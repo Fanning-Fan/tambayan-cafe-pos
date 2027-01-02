@@ -2100,11 +2100,6 @@
     }
     document.getElementById("grandTotalLabel").textContent = formatPHP(grandTotal);
 
-    const draftSlipBtn = document.getElementById("previewDraftSlipBtn");
-    if (draftSlipBtn) {
-      draftSlipBtn.disabled = cart.length === 0;
-    }
-
     const chargeBtn = document.getElementById("chargeBtn");
     if (cart.length === 0 && editingQrOrder) {
       if (isAlreadyPaidOrder(editingQrOrder)) {
@@ -3012,12 +3007,6 @@
 
       // Safety: Never expose a 1-tap "Remove / Void" button on Active Prep Queue cards (prevents staff from voiding paid sales when clearing served orders!)
       const olderDateBadge = o.dateStr && o.dateStr !== today ? ` • 📅 ${escapeHtml(o.dateStr)}` : "";
-      const printRowHtml = `
-        <div class="order-print-row">
-          <button type="button" class="btn-order-print" data-printord="${o.id}" data-printmode="kitchen" title="Print Kitchen Order Slip to hand downstairs">🍳 Kitchen Slip</button>
-          <button type="button" class="btn-order-print" data-printord="${o.id}" data-printmode="receipt" title="Print Customer Receipt">🧾 Receipt</button>
-          <button type="button" class="btn-order-print" style="flex:0 0 auto;padding:5px 10px;" data-printpreview="${o.id}" title="Preview or print Receipt + Kitchen Slip together">🖨️</button>
-        </div>`;
       let actionButtons = "";
       if (o.status === "preparing") {
         actionButtons = `
@@ -3026,8 +3015,8 @@
               <button class="btn-status btn-ready" data-oid="${o.id}" data-next="ready">🔔 Mark Ready</button>
               <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed" title="Marks order completed & clears from active prep queue (keeps sale)">✓ Served &amp; Done</button>
             </div>
-            ${printRowHtml}
             <div style="display:flex;gap:6px;">
+              <button type="button" class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-printmodal="${o.id}">🖨️ Print</button>
               <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
             </div>
           </div>`;
@@ -3035,19 +3024,17 @@
         actionButtons = `
           <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
             <button class="btn-status btn-complete" style="width:100%;" data-oid="${o.id}" data-next="completed" title="Marks order completed & clears from active prep queue (keeps sale)">✅ Complete &amp; Clear Queue</button>
-            ${printRowHtml}
             <div style="display:flex;gap:6px;">
+              <button type="button" class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-printmodal="${o.id}">🖨️ Print</button>
               <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
             </div>
           </div>`;
       } else {
         actionButtons = `
-          <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
-            ${printRowHtml}
-            <div style="display:flex;gap:6px;width:100%;">
-              <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-oid="${o.id}" data-next="preparing">↩ Reopen to Prep</button>
-              <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit</button>
-            </div>
+          <div style="display:flex;gap:6px;width:100%;">
+            <button type="button" class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-printmodal="${o.id}">🖨️ Print</button>
+            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-oid="${o.id}" data-next="preparing">↩ Reopen</button>
+            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit</button>
           </div>`;
       }
 
@@ -3150,17 +3137,10 @@
       btn.addEventListener("click", () => openCancelOrderModal(btn.dataset.cancelord));
     });
 
-    grid.querySelectorAll("button[data-printord]").forEach((btn) => {
+    grid.querySelectorAll("button[data-printmodal]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const ord = orders.find((x) => x.id === btn.dataset.printord);
-        if (ord) handleOrderPrintAction(ord, btn.dataset.printmode || "kitchen", false);
-      });
-    });
-
-    grid.querySelectorAll("button[data-printpreview]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const ord = orders.find((x) => x.id === btn.dataset.printpreview);
-        if (ord) openThermalPrintModal(ord, "both");
+        const ord = orders.find((x) => x.id === btn.dataset.printmodal);
+        if (ord) openThermalPrintModal(ord);
       });
     });
   }
@@ -6185,8 +6165,13 @@
   function refreshThermalModalControls() {
     if (!Printer || !activePrintOrder) return;
     const st = Printer.getStatus();
+    const shortActionLabel = activePrintMode === "kitchen"
+      ? "Kitchen Order"
+      : activePrintMode === "receipt"
+      ? "Receipt"
+      : "Both Slips";
 
-    document.querySelectorAll("#thermalModeTabs .tp-mode-tab").forEach((b) => {
+    document.querySelectorAll("#thermalModeTabs .tp-choice-card").forEach((b) => {
       b.classList.toggle("active", b.dataset.tpmode === activePrintMode);
     });
 
@@ -6202,45 +6187,47 @@
 
     if (st.connected) {
       connStrip.className = "tp-conn-strip connected";
-      connStrip.textContent = `🟢 Ready on ${st.deviceName} (${st.transport === "usb" ? "USB" : "Bluetooth"}) — Tap below for instant 58mm print!`;
+      connStrip.textContent = `🟢 Connected to ${st.deviceName} (${st.transport === "usb" ? "USB" : "Bluetooth"})`;
       directBtn.style.display = "inline-flex";
-      directBtn.textContent = `⚡ Print ${modeDisplayLabel(activePrintMode)} Now`;
-      iosShareBtn.style.display = st.canShareFiles ? "inline-flex" : "none";
-      if (st.canShareFiles) iosShareBtn.style.background = "var(--espresso-light)";
+      directBtn.textContent = `🖨️ Print ${shortActionLabel}`;
+      iosShareBtn.style.display = "none";
     } else if (st.hasWebBluetooth) {
       connStrip.className = "tp-conn-strip";
       connStrip.textContent = st.hasRememberedBtDevice
-        ? "🔵 RP21 Bluetooth disconnected temporarily — tap below to auto-reconnect & print!"
-        : "🔵 Tap below to pair your ATP RP21 58mm Bluetooth printer & print immediately.";
+        ? "🔵 RP21 paused — tap Print to auto-reconnect & print."
+        : "🔵 Tap Connect & Print to pair your 58mm Bluetooth printer.";
       directBtn.style.display = "inline-flex";
       directBtn.textContent = st.hasRememberedBtDevice
-        ? `🔵 Reconnect & Print ${modeDisplayLabel(activePrintMode)}`
-        : `🔵 Connect Bluetooth (RP21) & Print`;
-      iosShareBtn.style.display = st.canShareFiles && st.isIOS ? "inline-flex" : "none";
+        ? `🔵 Print ${shortActionLabel}`
+        : `🔵 Connect & Print`;
+      iosShareBtn.style.display = "none";
     } else if (st.isIOS) {
       connStrip.className = "tp-conn-strip";
-      connStrip.innerHTML = `🍎 <strong>iPad Bluetooth Print:</strong> Tap <strong>Send to iPad Bluetooth Printer App</strong> to print via <em>Thermer</em> / <em>Express Thermal Print</em> (or use <em>Bluefy</em> app for 1-tap direct BLE).`;
+      connStrip.innerHTML = `🍎 Sends a crisp 58mm slip to your iPad Bluetooth printer app (<em>Thermer</em> or <em>Express Thermal Print</em>).`;
       directBtn.style.display = "none";
       iosShareBtn.style.display = "inline-flex";
       iosShareBtn.style.background = "var(--caramel)";
-      iosShareBtn.textContent = `📤 Send ${modeDisplayLabel(activePrintMode)} to iPad Printer App`;
+      iosShareBtn.textContent = `📤 Print ${shortActionLabel}`;
     } else {
       connStrip.className = "tp-conn-strip";
-      connStrip.textContent = "🖨️ Use 58mm System / USB Print below (or open in Chrome/Edge for direct Bluetooth).";
+      connStrip.textContent = "🖨️ Use Browser Print below (or open in Chrome/Edge for direct Bluetooth).";
       directBtn.style.display = "none";
       iosShareBtn.style.display = st.canShareFiles ? "inline-flex" : "none";
     }
 
     if (rawBtBtn) {
-      rawBtBtn.style.display = st.isAndroid ? "inline-flex" : "none";
+      rawBtBtn.style.display = st.isAndroid && !st.connected ? "inline-flex" : "none";
     }
   }
 
   function openThermalPrintModal(order, initialMode) {
     if (!Printer || !order) return;
     activePrintOrder = order;
-    activePrintMode = ["both", "kitchen", "receipt"].includes(initialMode) ? initialMode : "both";
-    const numTxt = order.orderNumber ? `#${order.orderNumber}` : (order.isDraft ? "Pre-Bill / Draft" : "Order");
+    const savedLast = Printer.getConfig().lastModalMode;
+    activePrintMode = ["both", "kitchen", "receipt"].includes(initialMode)
+      ? initialMode
+      : (["both", "kitchen", "receipt"].includes(savedLast) ? savedLast : "both");
+    const numTxt = order.orderNumber ? `#${order.orderNumber}` : (order.isDraft ? "Draft" : "Order");
     document.getElementById("thermalPrintModalTitle").textContent = `🖨️ Print ${numTxt} — ${order.customerName || "Walk-in"}`;
     refreshThermalModalControls();
     document.getElementById("thermalPrintModal").classList.add("open");
@@ -6302,25 +6289,12 @@
       });
     });
 
-    // Post-order toast 1-tap print buttons
-    const bindToastPrint = (btnId, mode) => {
-      const btn = document.getElementById(btnId);
-      if (!btn) return;
-      btn.addEventListener("click", () => {
+    // Post-order toast single clean Print button -> opens clean Print Choice Modal
+    const toastPrintBtn = document.getElementById("postOrderPrintBtn");
+    if (toastPrintBtn) {
+      toastPrintBtn.addEventListener("click", () => {
         const ord = orders.find((x) => x.id === postOrderToastOrderId);
-        if (ord) handleOrderPrintAction(ord, mode, false);
-      });
-    };
-    bindToastPrint("postOrderPrintKitchenBtn", "kitchen");
-    bindToastPrint("postOrderPrintReceiptBtn", "receipt");
-    bindToastPrint("postOrderPrintBothBtn", "both");
-
-    // Register sidebar Draft / Pre-Bill print preview button
-    const draftBtn = document.getElementById("previewDraftSlipBtn");
-    if (draftBtn) {
-      draftBtn.addEventListener("click", () => {
-        if (cart.length === 0) return;
-        openThermalPrintModal(buildCurrentCartDraftOrder(), "kitchen");
+        if (ord) openThermalPrintModal(ord);
       });
     }
 
@@ -6410,9 +6384,10 @@
     document.getElementById("closeThermalPrintModal").addEventListener("click", closeThermalPrintModalFn);
     document.getElementById("cancelThermalPrintBtn").addEventListener("click", closeThermalPrintModalFn);
 
-    document.querySelectorAll("#thermalModeTabs .tp-mode-tab").forEach((tab) => {
+    document.querySelectorAll("#thermalModeTabs .tp-choice-card").forEach((tab) => {
       tab.addEventListener("click", () => {
         activePrintMode = tab.dataset.tpmode || "both";
+        Printer.saveConfig({ lastModalMode: activePrintMode });
         refreshThermalModalControls();
       });
     });

@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=39" />
+  <link rel="stylesheet" href="styles.css?v=40" />
 </head>
 <body>
   <!-- STAFF PIN LOCK OVERLAY (Active when Firebase is configured & device is not unlocked) -->
@@ -34,7 +34,7 @@
       <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--text-muted);">
         Customer looking for our menu?<br />
         <a href="menu.html" style="color:var(--caramel-dark);font-weight:800;text-decoration:none;display:inline-block;margin-top:4px;">📖 Open Digital Menu &rarr;</a>
-        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.39</button></div>
+        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.40</button></div>
       </div>
     </div>
   </div>
@@ -46,7 +46,7 @@
         <div class="brand-logo">☕</div>
         <div>
           <div class="brand-title">TAMBAYAN CAFE</div>
-          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.39</button></div>
+          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.40</button></div>
         </div>
       </div>
 
@@ -114,13 +114,11 @@
         <div class="cat-strip" id="categoryStrip"></div>
         <div class="items-grid" id="itemsGrid"></div>
 
-        <!-- Non-intrusive post-order toast: 1-tap Kitchen Order Slip, Customer Receipt, Both, or Customer Note -->
+        <!-- Non-intrusive post-order toast: 1 clean Print button + Customer Note -->
         <div class="post-order-toast" id="postOrderToast" style="display:none;">
           <div class="post-order-toast-text" id="postOrderToastText">✅ Order queued</div>
           <div class="post-order-toast-actions">
-            <button type="button" class="post-order-print-btn" id="postOrderPrintKitchenBtn" title="Print Kitchen Order Slip to hand downstairs">🍳 Kitchen</button>
-            <button type="button" class="post-order-print-btn" id="postOrderPrintReceiptBtn" title="Print Customer Receipt">🧾 Receipt</button>
-            <button type="button" class="post-order-print-btn primary" id="postOrderPrintBothBtn" title="Print Customer Receipt + Kitchen Order Slip together">🖨️ Both</button>
+            <button type="button" class="post-order-print-btn primary" id="postOrderPrintBtn" title="Print Receipt, Kitchen Order Slip, or Both">🖨️ Print</button>
             <button type="button" class="post-order-note-btn" id="postOrderNoteBtn">📝 + Note</button>
             <button type="button" class="post-order-close-btn" id="postOrderCloseBtn" aria-label="Dismiss">✕</button>
           </div>
@@ -198,7 +196,6 @@
 
           <div class="footer-actions">
             <button class="btn-secondary" id="clearCartBtn">Clear</button>
-            <button class="btn-secondary" id="previewDraftSlipBtn" disabled title="Preview or print Kitchen Order Slip / Pre-Bill for current items" style="padding:12px 11px;">🖨️</button>
             <button class="btn-primary" id="chargeBtn" disabled>Charge ₱0</button>
           </div>
         </div>
@@ -910,34 +907,46 @@
 
   <!-- 58MM THERMAL RECEIPT & KITCHEN ORDER SLIP PREVIEW / PRINT MODAL -->
   <div class="modal-backdrop" id="thermalPrintModal">
-    <div class="modal-box" style="max-width:520px;">
+    <div class="modal-box" style="max-width:500px;">
       <div class="modal-head">
-        <h3 id="thermalPrintModalTitle">🖨️ Print 58mm Order Slip</h3>
-        <button class="modal-close" id="closeThermalPrintModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+        <h3 id="thermalPrintModalTitle" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🖨️ Print Order</h3>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+          <button type="button" class="tp-head-gear-btn" id="tpOpenSettingsLinkBtn" title="Printer Settings">⚙️ Setup</button>
+          <button class="modal-close" id="closeThermalPrintModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+        </div>
       </div>
-      <div class="modal-body" style="gap:10px;">
-        <div class="tp-mode-tabs" id="thermalModeTabs">
-          <button type="button" class="tp-mode-tab active" data-tpmode="both">⚡ Both (Receipt + Kitchen)</button>
-          <button type="button" class="tp-mode-tab" data-tpmode="kitchen">🍳 Kitchen Slip</button>
-          <button type="button" class="tp-mode-tab" data-tpmode="receipt">🧾 Customer Receipt</button>
+      <div class="modal-body" style="gap:11px;">
+        <div>
+          <div class="tp-choice-heading">Choose what to print:</div>
+          <div class="tp-choice-grid" id="thermalModeTabs">
+            <button type="button" class="tp-choice-card active" data-tpmode="both">
+              <span class="tp-choice-icon">🧾 + 🍳</span>
+              <span class="tp-choice-title">Both Slips</span>
+              <span class="tp-choice-sub">Receipt &amp; Kitchen</span>
+            </button>
+            <button type="button" class="tp-choice-card" data-tpmode="kitchen">
+              <span class="tp-choice-icon">🍳</span>
+              <span class="tp-choice-title">Kitchen Order</span>
+              <span class="tp-choice-sub">For Kitchen Below</span>
+            </button>
+            <button type="button" class="tp-choice-card" data-tpmode="receipt">
+              <span class="tp-choice-icon">🧾</span>
+              <span class="tp-choice-title">Receipt Only</span>
+              <span class="tp-choice-sub">For Customer</span>
+            </button>
+          </div>
         </div>
 
         <div class="tp-conn-strip" id="thermalModalConnStatus"></div>
 
         <div class="tp-preview-viewport" id="thermalPreviewPaperWrap"></div>
-
-        <div class="tp-action-stack">
-          <button type="button" class="btn-primary" id="tpDirectPrintBtn" style="width:100%;">🔵 Connect &amp; Print Bluetooth (RP21)</button>
-          <button type="button" class="btn-primary" id="tpIosSharePrintBtn" style="display:none;width:100%;background:var(--blue);">📤 Send to iPad Bluetooth Printer App</button>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button type="button" class="btn-secondary" id="tpSystemPrintBtn" style="flex:1;min-height:42px;padding:8px 12px;font-size:13px;">🖨️ 58mm System / USB Print</button>
-            <button type="button" class="btn-secondary" id="tpRawBtPrintBtn" style="display:none;flex:1;min-height:42px;padding:8px 12px;font-size:13px;">🤖 RawBT App</button>
-            <button type="button" class="btn-secondary" id="tpOpenSettingsLinkBtn" style="min-height:42px;padding:8px 12px;font-size:13px;" title="Open Printer Settings">⚙️</button>
-          </div>
-        </div>
       </div>
-      <div class="modal-foot">
-        <button type="button" class="btn-secondary" id="cancelThermalPrintBtn" style="width:100%;">Close</button>
+      <div class="modal-foot tp-modal-foot">
+        <button type="button" class="btn-secondary" id="cancelThermalPrintBtn" style="flex:0 0 auto;">Cancel</button>
+        <button type="button" class="btn-secondary" id="tpSystemPrintBtn" style="flex:0 0 auto;" title="Print using Browser / USB System Dialog">🖨️ Browser</button>
+        <button type="button" class="btn-secondary" id="tpRawBtPrintBtn" style="display:none;flex:0 0 auto;">🤖 RawBT</button>
+        <button type="button" class="btn-primary" id="tpDirectPrintBtn" style="flex:1;min-width:160px;">🔵 Connect &amp; Print</button>
+        <button type="button" class="btn-primary" id="tpIosSharePrintBtn" style="display:none;flex:1;min-width:160px;">📤 Print to Printer App</button>
       </div>
     </div>
   </div>
@@ -949,11 +958,11 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js?v=39"></script>
-  <script src="cloud-sync.js?v=39"></script>
-  <script src="menu-data.js?v=39"></script>
-  <script src="qrcode-gen.js?v=39"></script>
-  <script src="thermal-printer.js?v=39"></script>
-  <script src="pos.js?v=39"></script>
+  <script src="firebase-config.js?v=40"></script>
+  <script src="cloud-sync.js?v=40"></script>
+  <script src="menu-data.js?v=40"></script>
+  <script src="qrcode-gen.js?v=40"></script>
+  <script src="thermal-printer.js?v=40"></script>
+  <script src="pos.js?v=40"></script>
 </body>
 </html>
