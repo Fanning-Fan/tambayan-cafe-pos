@@ -37,6 +37,11 @@
       font-family: inherit;
       touch-action: manipulation;
     }
+    input, textarea, select, [contenteditable="true"] {
+      -webkit-user-select: text !important;
+      user-select: text !important;
+      -webkit-touch-callout: default;
+    }
     .hero {
       background: linear-gradient(145deg, #2c1a12 0%, #4a2c1d 100%);
       color: var(--cream);
@@ -845,9 +850,9 @@
 
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js?v=38"></script>
-  <script src="cloud-sync.js?v=38"></script>
-  <script src="menu-data.js?v=38"></script>
-  <script src="qr-menu.js?v=38"></script>
+  <script src="firebase-config.js?v=39"></script>
+  <script src="cloud-sync.js?v=39"></script>
+  <script src="menu-data.js?v=39"></script>
+  <script src="qr-menu.js?v=39"></script>
 </body>
 </html>

@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=38" />
+  <link rel="stylesheet" href="styles.css?v=39" />
 </head>
 <body>
   <!-- STAFF PIN LOCK OVERLAY (Active when Firebase is configured & device is not unlocked) -->
@@ -34,7 +34,7 @@
       <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--text-muted);">
         Customer looking for our menu?<br />
         <a href="menu.html" style="color:var(--caramel-dark);font-weight:800;text-decoration:none;display:inline-block;margin-top:4px;">📖 Open Digital Menu &rarr;</a>
-        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.38</button></div>
+        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.39</button></div>
       </div>
     </div>
   </div>
@@ -46,7 +46,7 @@
         <div class="brand-logo">☕</div>
         <div>
           <div class="brand-title">TAMBAYAN CAFE</div>
-          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.38</button></div>
+          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.39</button></div>
         </div>
       </div>
 
@@ -67,6 +67,11 @@
           <span class="status-dot" id="netDot"></span>
           <span id="netText">Offline-Ready</span>
         </div>
+        <button class="lock-btn printer-top-btn" id="topPrinterBtn" title="58mm Thermal Printer Setup &amp; Test Print (ATP RP21)">
+          <span class="printer-top-dot" id="topPrinterDot"></span>
+          <span>🖨️</span>
+          <span id="topPrinterLabel">Printer</span>
+        </button>
         <button class="lock-btn" id="cycleScreenLiftBtn" title="Adjust bottom screen margin if tablet navigation bar covers bottom buttons" style="width:auto;padding:0 9px;font-size:12px;font-weight:800;gap:4px;">↕️ <span id="topLiftLabel">Fit</span></button>
         <button class="lock-btn" id="lockPosBtn" style="display:none;" title="Lock POS screen">🔒</button>
       </div>
@@ -109,11 +114,14 @@
         <div class="cat-strip" id="categoryStrip"></div>
         <div class="items-grid" id="itemsGrid"></div>
 
-        <!-- Non-intrusive post-order toast so staff can jot a Customer Note right after an order goes through -->
+        <!-- Non-intrusive post-order toast: 1-tap Kitchen Order Slip, Customer Receipt, Both, or Customer Note -->
         <div class="post-order-toast" id="postOrderToast" style="display:none;">
           <div class="post-order-toast-text" id="postOrderToastText">✅ Order queued</div>
-          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-            <button type="button" class="post-order-note-btn" id="postOrderNoteBtn">📝 + Customer Note</button>
+          <div class="post-order-toast-actions">
+            <button type="button" class="post-order-print-btn" id="postOrderPrintKitchenBtn" title="Print Kitchen Order Slip to hand downstairs">🍳 Kitchen</button>
+            <button type="button" class="post-order-print-btn" id="postOrderPrintReceiptBtn" title="Print Customer Receipt">🧾 Receipt</button>
+            <button type="button" class="post-order-print-btn primary" id="postOrderPrintBothBtn" title="Print Customer Receipt + Kitchen Order Slip together">🖨️ Both</button>
+            <button type="button" class="post-order-note-btn" id="postOrderNoteBtn">📝 + Note</button>
             <button type="button" class="post-order-close-btn" id="postOrderCloseBtn" aria-label="Dismiss">✕</button>
           </div>
         </div>
@@ -190,6 +198,7 @@
 
           <div class="footer-actions">
             <button class="btn-secondary" id="clearCartBtn">Clear</button>
+            <button class="btn-secondary" id="previewDraftSlipBtn" disabled title="Preview or print Kitchen Order Slip / Pre-Bill for current items" style="padding:12px 11px;">🖨️</button>
             <button class="btn-primary" id="chargeBtn" disabled>Charge ₱0</button>
           </div>
         </div>
@@ -305,6 +314,79 @@
               <button class="btn-primary" id="printQrCardBtn" style="flex:0 0 auto;">🖨️ Print QR Standee</button>
               <a href="menu.html" target="_blank" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">👀 Preview Customer QR Page</a>
             </div>
+          </div>
+        </div>
+
+        <!-- 58MM THERMAL RECEIPT & KITCHEN PRINTER SETTINGS (ATP RP21 USB + BLUETOOTH) -->
+        <div class="settings-card" id="thermalPrinterCard">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <div style="flex:1;min-width:250px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                <h3 style="margin:0;font-size:17px;">🖨️ 58mm Thermal Printer — Customer Receipt &amp; Kitchen Slip</h3>
+                <span class="pill completed" id="printerConnBadge">⚪ Ready for Setup</span>
+              </div>
+              <div style="font-size:13px;color:var(--text-muted);line-height:1.45;">
+                Pre-tuned for your <strong>ATP RP21 58mm USB + Bluetooth Thermal Printer</strong> (57×30mm paper rolls, 32 chars/line, manual tear bar). Print a <strong>Customer Receipt</strong>, a bold <strong>Kitchen Order Slip</strong> for downstairs, or <strong>Both</strong> in 1 tap!
+              </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn-primary" id="connectBtPrinterBtn" style="flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13.5px;">🔵 Connect Bluetooth (RP21)</button>
+              <button type="button" class="btn-secondary" id="connectUsbPrinterBtn" style="flex:0 0 auto;min-height:40px;padding:8px 13px;font-size:13px;">🔌 USB</button>
+              <button type="button" class="btn-secondary" id="disconnectPrinterBtn" style="display:none;flex:0 0 auto;min-height:40px;padding:8px 12px;font-size:13px;color:var(--red);border-color:#f1c2be;">✕ Disconnect</button>
+              <button type="button" class="btn-secondary" id="testThermalPrintBtn" style="flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13px;font-weight:800;">🧪 Test Print (58mm)</button>
+            </div>
+          </div>
+
+          <div class="printer-guide-box" id="printerDeviceGuideBox"></div>
+
+          <div class="printer-settings-grid">
+            <div>
+              <label class="mod-group-title" for="printerAutoPrintSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Auto-Print After Checkout Confirm</label>
+              <select id="printerAutoPrintSelect" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;">
+                <option value="off">Off (Tap Kitchen / Receipt when needed)</option>
+                <option value="both">⚡ Print Both (Receipt + Kitchen Slip)</option>
+                <option value="kitchen">🍳 Print Kitchen Order Slip Only</option>
+                <option value="receipt">🧾 Print Customer Receipt Only</option>
+              </select>
+            </div>
+            <div>
+              <label class="mod-group-title" for="printerPaperWidthSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Paper Roll Width</label>
+              <select id="printerPaperWidthSelect" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;">
+                <option value="58">58mm — ATP RP21 (57×30mm roll, 32 cols)</option>
+                <option value="80">80mm Wide Counter Printer (48 cols)</option>
+              </select>
+            </div>
+            <div>
+              <label class="mod-group-title" for="printerFeedLinesSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Tear-Bar Bottom Paper Feed</label>
+              <select id="printerFeedLinesSelect" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;">
+                <option value="2">Short (+2 lines)</option>
+                <option value="4">Standard RP21 Tear Margin (+4 lines)</option>
+                <option value="6">Extra Tall Tear Margin (+6 lines)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="printer-settings-grid" style="margin-top:10px;">
+            <div>
+              <label class="mod-group-title" for="printerSubtitleInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Receipt Tagline / Subtitle</label>
+              <input type="text" id="printerSubtitleInput" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;" maxlength="64" placeholder="Coffee • Matcha • Wings • Meals" />
+            </div>
+            <div>
+              <label class="mod-group-title" for="printerHeaderNoteInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Optional Address / Contact Line</label>
+              <input type="text" id="printerHeaderNoteInput" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;" maxlength="80" placeholder="Optional address or phone on receipt" />
+            </div>
+            <div>
+              <label class="mod-group-title" for="printerFooterInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Receipt Thank-You Footer</label>
+              <input type="text" id="printerFooterInput" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;" maxlength="80" placeholder="Thank you for visiting Tambayan!" />
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--espresso);cursor:pointer;">
+              <input type="checkbox" id="printerKitchenLargeChk" style="width:17px;height:17px;" checked />
+              Print extra-tall bold items on Kitchen Order Slips (easier for kitchen downstairs to read fast)
+            </label>
+            <button type="button" class="btn-primary" id="savePrinterSettingsBtn" style="flex:0 0 auto;min-height:40px;padding:8px 18px;font-size:13.5px;">💾 Save Printer Settings</button>
           </div>
         </div>
 
@@ -526,6 +608,16 @@
         <div id="refSection" style="display:none;">
           <div class="mod-group-title">Reference / Note (Optional)</div>
           <input type="text" id="payRefInput" class="customer-input" style="width:100%;" placeholder="Last 4-6 digits of GCash/ref # (optional)" />
+        </div>
+
+        <div class="checkout-print-bar" id="checkoutPrintBar">
+          <span class="checkout-print-label">🖨️ Print on Confirm:</span>
+          <div class="checkout-print-pills" id="checkoutPrintPills">
+            <button type="button" class="chk-print-pill active" data-apmode="off">Off</button>
+            <button type="button" class="chk-print-pill" data-apmode="kitchen">🍳 Kitchen</button>
+            <button type="button" class="chk-print-pill" data-apmode="receipt">🧾 Receipt</button>
+            <button type="button" class="chk-print-pill" data-apmode="both">⚡ Both</button>
+          </div>
         </div>
       </div>
       <div class="modal-foot">
@@ -816,6 +908,40 @@
     </div>
   </div>
 
+  <!-- 58MM THERMAL RECEIPT & KITCHEN ORDER SLIP PREVIEW / PRINT MODAL -->
+  <div class="modal-backdrop" id="thermalPrintModal">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="modal-head">
+        <h3 id="thermalPrintModalTitle">🖨️ Print 58mm Order Slip</h3>
+        <button class="modal-close" id="closeThermalPrintModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="modal-body" style="gap:10px;">
+        <div class="tp-mode-tabs" id="thermalModeTabs">
+          <button type="button" class="tp-mode-tab active" data-tpmode="both">⚡ Both (Receipt + Kitchen)</button>
+          <button type="button" class="tp-mode-tab" data-tpmode="kitchen">🍳 Kitchen Slip</button>
+          <button type="button" class="tp-mode-tab" data-tpmode="receipt">🧾 Customer Receipt</button>
+        </div>
+
+        <div class="tp-conn-strip" id="thermalModalConnStatus"></div>
+
+        <div class="tp-preview-viewport" id="thermalPreviewPaperWrap"></div>
+
+        <div class="tp-action-stack">
+          <button type="button" class="btn-primary" id="tpDirectPrintBtn" style="width:100%;">🔵 Connect &amp; Print Bluetooth (RP21)</button>
+          <button type="button" class="btn-primary" id="tpIosSharePrintBtn" style="display:none;width:100%;background:var(--blue);">📤 Send to iPad Bluetooth Printer App</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-secondary" id="tpSystemPrintBtn" style="flex:1;min-height:42px;padding:8px 12px;font-size:13px;">🖨️ 58mm System / USB Print</button>
+            <button type="button" class="btn-secondary" id="tpRawBtPrintBtn" style="display:none;flex:1;min-height:42px;padding:8px 12px;font-size:13px;">🤖 RawBT App</button>
+            <button type="button" class="btn-secondary" id="tpOpenSettingsLinkBtn" style="min-height:42px;padding:8px 12px;font-size:13px;" title="Open Printer Settings">⚙️</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary" id="cancelThermalPrintBtn" style="width:100%;">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Printable Container for QR Standee or Order Slip -->
   <div id="printableArea" style="display:none;"></div>
 
@@ -823,10 +949,11 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js?v=38"></script>
-  <script src="cloud-sync.js?v=38"></script>
-  <script src="menu-data.js?v=38"></script>
-  <script src="qrcode-gen.js?v=38"></script>
-  <script src="pos.js?v=38"></script>
+  <script src="firebase-config.js?v=39"></script>
+  <script src="cloud-sync.js?v=39"></script>
+  <script src="menu-data.js?v=39"></script>
+  <script src="qrcode-gen.js?v=39"></script>
+  <script src="thermal-printer.js?v=39"></script>
+  <script src="pos.js?v=39"></script>
 </body>
 </html>

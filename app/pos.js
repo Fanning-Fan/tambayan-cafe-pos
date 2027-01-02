@@ -123,11 +123,83 @@
     if (tag === "TEXTAREA") return !el.disabled && !el.readOnly;
     if (tag === "INPUT") {
       const t = (el.type || "text").toLowerCase();
-      const nonKeyboard = ["button", "checkbox", "radio", "range", "file", "submit", "reset", "color", "hidden", "image"];
+      const nonKeyboard = [
+        "button", "checkbox", "radio", "range", "file", "submit", "reset",
+        "color", "hidden", "image", "date", "time", "datetime-local", "month", "week"
+      ];
       return !nonKeyboard.includes(t) && !el.disabled && !el.readOnly;
     }
     return el.isContentEditable === true;
   }
+
+  function isVirtualKeyboardOpen() {
+    if (document.documentElement.classList.contains("keyboard-open")) return true;
+    const vv = window.visualViewport;
+    const layoutH = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (vv && vv.height && layoutH - vv.height > 110) return true;
+    return false;
+  }
+
+  // Synchronously focuses an input inside a user gesture (never inside setTimeout, which breaks iPadOS standalone keyboard!)
+  function focusEditableInput(el, selectAll) {
+    if (!el) return;
+    // Force synchronous layout flush if parent modal just became display:flex
+    void el.offsetHeight;
+    try {
+      el.focus({ preventScroll: true });
+    } catch (e) {
+      el.focus();
+    }
+    if (selectAll && typeof el.select === "function") {
+      try { el.select(); } catch (e) {}
+    }
+  }
+
+  // iPadOS / iOS Home Screen Standalone ("Add to Home Screen") Keyboard Wake Safeguard:
+  // 1) If an input is already document.activeElement while the software keyboard is closed (e.g. after
+  //    tapping the iPad keyboard-hide key, screen sleep/wake, or an alert/confirm), WebKit ignores taps.
+  //    Blurring & re-focusing synchronously inside touchend forces UIKit to open the virtual keyboard.
+  // 2) In iOS/iPadOS standalone Web.app mode (navigator.standalone === true), inputs inside position:fixed
+  //    containers can fail to promote to UIKit first responder on tap unless focused synchronously in touchend.
+  let lastInputTouchStart = null;
+  document.addEventListener("touchstart", (ev) => {
+    if (!ev.touches || ev.touches.length !== 1) {
+      lastInputTouchStart = null;
+      return;
+    }
+    const t = ev.touches[0];
+    lastInputTouchStart = {
+      target: ev.target,
+      x: t.clientX,
+      y: t.clientY,
+      time: Date.now()
+    };
+  }, { passive: true });
+
+  document.addEventListener("touchend", (ev) => {
+    if (!lastInputTouchStart || !ev.changedTouches || ev.changedTouches.length !== 1) return;
+    const start = lastInputTouchStart;
+    lastInputTouchStart = null;
+    const el = ev.target && ev.target.closest
+      ? ev.target.closest("input, textarea, [contenteditable='true']")
+      : ev.target;
+    if (!el || (el !== start.target && !(el.contains && el.contains(start.target)))) return;
+    if (!isEditableInput(el)) return;
+
+    const t = ev.changedTouches[0];
+    const moved = Math.hypot(t.clientX - start.x, t.clientY - start.y);
+    const elapsed = Date.now() - start.time;
+    if (moved > 12 || elapsed > 650) return;
+
+    if (!isVirtualKeyboardOpen()) {
+      if (document.activeElement === el) {
+        el.blur();
+        focusEditableInput(el, false);
+      } else if (window.navigator.standalone === true || isInstalledStandaloneApp()) {
+        focusEditableInput(el, false);
+      }
+    }
+  }, { passive: true });
 
   function keepFocusedInputVisible() {
     const el = document.activeElement;
@@ -144,8 +216,8 @@
     }
   }
 
-  function syncViewportAndScreenLift() {
-    if (window.scrollY !== 0 || window.scrollX !== 0) {
+  function syncViewportAndScreenLift(skipScrollReset) {
+    if (!skipScrollReset && (window.scrollY !== 0 || window.scrollX !== 0)) {
       window.scrollTo(0, 0);
     }
     const vv = window.visualViewport;
@@ -196,33 +268,33 @@
     syncViewportAndScreenLift();
   }
 
-  window.addEventListener("resize", syncViewportAndScreenLift);
-  window.addEventListener("scroll", syncViewportAndScreenLift, { passive: true });
+  window.addEventListener("resize", () => syncViewportAndScreenLift(false));
+  window.addEventListener("scroll", () => syncViewportAndScreenLift(false), { passive: true });
   window.addEventListener("orientationchange", () => {
-    syncViewportAndScreenLift();
-    setTimeout(syncViewportAndScreenLift, 250);
+    syncViewportAndScreenLift(false);
+    setTimeout(() => syncViewportAndScreenLift(false), 250);
   });
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", () => {
-      syncViewportAndScreenLift();
+      syncViewportAndScreenLift(false);
       keepFocusedInputVisible();
     });
     window.visualViewport.addEventListener("scroll", () => {
-      syncViewportAndScreenLift();
+      syncViewportAndScreenLift(false);
       keepFocusedInputVisible();
     });
   }
   document.addEventListener("focusin", (ev) => {
     if (!isEditableInput(ev.target)) return;
-    syncViewportAndScreenLift();
+    // Do NOT call window.scrollTo(0,0) synchronously mid-focusin — let iPadOS WebKit finish launching the keyboard first
     setTimeout(() => {
-      syncViewportAndScreenLift();
+      syncViewportAndScreenLift(true);
       keepFocusedInputVisible();
-    }, 90);
+    }, 100);
     setTimeout(() => {
-      syncViewportAndScreenLift();
+      syncViewportAndScreenLift(false);
       keepFocusedInputVisible();
-    }, 300);
+    }, 320);
   });
   document.addEventListener("focusout", () => {
     setTimeout(syncViewportAndScreenLift, 60);
@@ -786,9 +858,9 @@
     const unlockBannerBtn = document.getElementById("unlockFromBannerBtn");
     if (unlockBannerBtn) {
       unlockBannerBtn.addEventListener("click", () => {
-        switchToTab("menu-qr");
+        lockOverlay.style.display = "flex";
         const pinInp = document.getElementById("staffPinInput");
-        if (pinInp) pinInp.focus();
+        if (pinInp) focusEditableInput(pinInp, false);
       });
     }
 
@@ -2028,6 +2100,11 @@
     }
     document.getElementById("grandTotalLabel").textContent = formatPHP(grandTotal);
 
+    const draftSlipBtn = document.getElementById("previewDraftSlipBtn");
+    if (draftSlipBtn) {
+      draftSlipBtn.disabled = cart.length === 0;
+    }
+
     const chargeBtn = document.getElementById("chargeBtn");
     if (cart.length === 0 && editingQrOrder) {
       if (isAlreadyPaidOrder(editingQrOrder)) {
@@ -2291,11 +2368,12 @@
     selectedPayMethod = initMethod;
 
     syncCheckoutBalanceUI();
+    syncCheckoutPrintPillsUI();
     document.getElementById("checkoutModal").classList.add("open");
-    setTimeout(() => {
-      const custField = document.getElementById("checkoutCustomerInput");
-      if (!custField.value) custField.focus();
-    }, 80);
+    const custField = document.getElementById("checkoutCustomerInput");
+    if (custField && !custField.value) {
+      focusEditableInput(custField, false);
+    }
   }
 
   document.getElementById("chargeBtn").addEventListener("click", () => {
@@ -2499,6 +2577,7 @@
     renderCart();
     if (confirmedOrderRef) {
       showPostOrderNoteToast(confirmedOrderRef);
+      triggerAutoPrintAfterConfirm(confirmedOrderRef);
     }
     if (document.getElementById("tab-orders").classList.contains("active")) {
       renderOrders();
@@ -2516,7 +2595,7 @@
     }
   }
 
-  function showPostOrderNoteToast(ord) {
+  function showPostOrderNoteToast(ord, statusOverrideText) {
     if (!ord || !ord.id) return;
     const toast = document.getElementById("postOrderToast");
     const txt = document.getElementById("postOrderToastText");
@@ -2524,11 +2603,11 @@
     if (!toast || !txt || !btn) return;
     postOrderToastOrderId = ord.id;
     const numLabel = ord.orderNumber ? `#${ord.orderNumber}` : "Order";
-    txt.textContent = `✅ ${numLabel} (${ord.customerName}) queued`;
-    btn.textContent = ord.customerNote ? "📝 Edit Customer Note" : "📝 + Customer Note";
+    txt.textContent = statusOverrideText || `✅ ${numLabel} (${ord.customerName}) queued`;
+    btn.textContent = ord.customerNote ? "📝 Edit Note" : "📝 + Note";
     toast.style.display = "flex";
     if (postOrderToastTimer) clearTimeout(postOrderToastTimer);
-    postOrderToastTimer = setTimeout(hidePostOrderNoteToast, 8500);
+    postOrderToastTimer = setTimeout(hidePostOrderNoteToast, 14000);
   }
 
   function findEarlierCustomerNote(ord) {
@@ -2581,7 +2660,7 @@
     }
 
     document.getElementById("customerNoteModal").classList.add("open");
-    setTimeout(() => textarea.focus(), 60);
+    focusEditableInput(textarea, false);
   }
 
   function closeCustomerNoteModal() {
@@ -2933,6 +3012,12 @@
 
       // Safety: Never expose a 1-tap "Remove / Void" button on Active Prep Queue cards (prevents staff from voiding paid sales when clearing served orders!)
       const olderDateBadge = o.dateStr && o.dateStr !== today ? ` • 📅 ${escapeHtml(o.dateStr)}` : "";
+      const printRowHtml = `
+        <div class="order-print-row">
+          <button type="button" class="btn-order-print" data-printord="${o.id}" data-printmode="kitchen" title="Print Kitchen Order Slip to hand downstairs">🍳 Kitchen Slip</button>
+          <button type="button" class="btn-order-print" data-printord="${o.id}" data-printmode="receipt" title="Print Customer Receipt">🧾 Receipt</button>
+          <button type="button" class="btn-order-print" style="flex:0 0 auto;padding:5px 10px;" data-printpreview="${o.id}" title="Preview or print Receipt + Kitchen Slip together">🖨️</button>
+        </div>`;
       let actionButtons = "";
       if (o.status === "preparing") {
         actionButtons = `
@@ -2941,6 +3026,7 @@
               <button class="btn-status btn-ready" data-oid="${o.id}" data-next="ready">🔔 Mark Ready</button>
               <button class="btn-status btn-complete" data-oid="${o.id}" data-next="completed" title="Marks order completed & clears from active prep queue (keeps sale)">✓ Served &amp; Done</button>
             </div>
+            ${printRowHtml}
             <div style="display:flex;gap:6px;">
               <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
             </div>
@@ -2949,15 +3035,19 @@
         actionButtons = `
           <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
             <button class="btn-status btn-complete" style="width:100%;" data-oid="${o.id}" data-next="completed" title="Marks order completed & clears from active prep queue (keeps sale)">✅ Complete &amp; Clear Queue</button>
+            ${printRowHtml}
             <div style="display:flex;gap:6px;">
               <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit Order</button>
             </div>
           </div>`;
       } else {
         actionButtons = `
-          <div style="display:flex;gap:6px;width:100%;">
-            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-oid="${o.id}" data-next="preparing">↩ Reopen to Prep</button>
-            <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit</button>
+          <div style="display:flex;flex-direction:column;gap:6px;width:100%;">
+            ${printRowHtml}
+            <div style="display:flex;gap:6px;width:100%;">
+              <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-oid="${o.id}" data-next="preparing">↩ Reopen to Prep</button>
+              <button class="btn-secondary" style="flex:1;min-height:38px;padding:6px 10px;font-size:13px;" data-editord="${o.id}">✏️ Edit</button>
+            </div>
           </div>`;
       }
 
@@ -3059,6 +3149,20 @@
     grid.querySelectorAll("button[data-cancelord]").forEach((btn) => {
       btn.addEventListener("click", () => openCancelOrderModal(btn.dataset.cancelord));
     });
+
+    grid.querySelectorAll("button[data-printord]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ord = orders.find((x) => x.id === btn.dataset.printord);
+        if (ord) handleOrderPrintAction(ord, btn.dataset.printmode || "kitchen", false);
+      });
+    });
+
+    grid.querySelectorAll("button[data-printpreview]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ord = orders.find((x) => x.id === btn.dataset.printpreview);
+        if (ord) openThermalPrintModal(ord, "both");
+      });
+    });
   }
 
   // Sales & Reports View (Counts only verified/active/completed orders, never unverified pending or declined/voided)
@@ -3155,6 +3259,7 @@
             <td style="${voided ? "text-decoration:line-through;opacity:0.65;" : ""}"><strong>${formatPHP(o.total)}</strong></td>
             <td>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <button class="btn-secondary" style="min-height:32px;padding:4px 9px;font-size:12px;" data-salesprint="${o.id}" title="Print Receipt or Kitchen Order Slip">🖨️ Print</button>
                 <button class="btn-secondary" style="min-height:32px;padding:4px 9px;font-size:12px;" data-salesnote="${o.id}">${noteBtnLabel}</button>
                 ${voided ? `
                 <span class="pill" style="background:var(--red-bg);color:var(--red);font-size:11px;padding:3px 8px;">${escapeHtml(String(o.status || "voided").toUpperCase())}</span>
@@ -3169,6 +3274,13 @@
 
     document.querySelectorAll("button[data-salesnote]").forEach((btn) => {
       btn.addEventListener("click", () => openCustomerNoteModal(btn.dataset.salesnote));
+    });
+
+    document.querySelectorAll("button[data-salesprint]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ord = orders.find((x) => x.id === btn.dataset.salesprint);
+        if (ord) openThermalPrintModal(ord, "receipt");
+      });
     });
 
     document.querySelectorAll("button[data-salesedit]").forEach((btn) => {
@@ -3651,7 +3763,7 @@
     }
 
     document.getElementById("unvoidOrderModal").classList.add("open");
-    setTimeout(() => pinInp.focus(), 70);
+    focusEditableInput(pinInp, false);
   }
 
   function closeUnvoidOrderModalFn() {
@@ -5937,6 +6049,429 @@
       });
     }
   }
+  // =========================================================================
+  // 58MM THERMAL RECEIPT & KITCHEN ORDER SLIP UI CONTROLLER (ATP RP21)
+  // =========================================================================
+  const Printer = window.TambayanPrinter || null;
+  let activePrintOrder = null;
+  let activePrintMode = "both"; // "both" | "kitchen" | "receipt"
+
+  function modeDisplayLabel(mode) {
+    if (mode === "kitchen") return "Kitchen Order Slip";
+    if (mode === "receipt") return "Customer Receipt";
+    return "Receipt + Kitchen Slip";
+  }
+
+  function buildCurrentCartDraftOrder() {
+    const { subtotal, boxes, takeoutFee, discount, discType, grandTotal } = calculateTotals();
+    const rawName = document.getElementById("customerNameInput").value.trim();
+    return {
+      id: editingQrOrder ? editingQrOrder.id : "draft_" + Date.now(),
+      isDraft: !editingQrOrder || !editingQrOrder.orderNumber,
+      source: editingQrOrder ? editingQrOrder.source || "pos" : "pos",
+      orderNumber: editingQrOrder && editingQrOrder.orderNumber ? editingQrOrder.orderNumber : "",
+      customerName: rawName || (editingQrOrder && editingQrOrder.customerName) || "Walk-in (Pre-Bill)",
+      orderType,
+      customerNote: editingQrOrder ? editingQrOrder.customerNote || "" : "",
+      spotNote: editingQrOrder ? editingQrOrder.spotNote || "" : "",
+      items: JSON.parse(JSON.stringify(cart)),
+      subtotal,
+      takeoutBoxes: boxes,
+      takeoutFee,
+      discount,
+      discountType: discType,
+      total: grandTotal,
+      paymentMethod: editingQrOrder && editingQrOrder.paymentMethod ? editingQrOrder.paymentMethod : "Pending Payment",
+      paymentRef: editingQrOrder ? editingQrOrder.paymentRef || "" : "",
+      createdAt: (editingQrOrder && editingQrOrder.createdAt) || new Date().toISOString()
+    };
+  }
+
+  function syncCheckoutPrintPillsUI() {
+    if (!Printer) return;
+    const cfg = Printer.getConfig();
+    const mode = cfg.autoPrintMode || "off";
+    document.querySelectorAll("#checkoutPrintPills .chk-print-pill").forEach((pill) => {
+      pill.classList.toggle("active", pill.dataset.apmode === mode);
+    });
+  }
+
+  function populatePrinterSettingsForm() {
+    if (!Printer) return;
+    const cfg = Printer.getConfig();
+    const autoSel = document.getElementById("printerAutoPrintSelect");
+    const widthSel = document.getElementById("printerPaperWidthSelect");
+    const feedSel = document.getElementById("printerFeedLinesSelect");
+    const subInp = document.getElementById("printerSubtitleInput");
+    const headInp = document.getElementById("printerHeaderNoteInput");
+    const footInp = document.getElementById("printerFooterInput");
+    const largeChk = document.getElementById("printerKitchenLargeChk");
+
+    if (autoSel) autoSel.value = cfg.autoPrintMode || "off";
+    if (widthSel) widthSel.value = cfg.paperWidth === "80" ? "80" : "58";
+    if (feedSel) feedSel.value = String(cfg.feedLines || 4);
+    if (subInp) subInp.value = cfg.storeSubtitle || "";
+    if (headInp) headInp.value = cfg.storeHeaderNote || "";
+    if (footInp) footInp.value = cfg.receiptFooter || "";
+    if (largeChk) largeChk.checked = cfg.kitchenLargeItems !== false;
+    syncCheckoutPrintPillsUI();
+  }
+
+  function updatePrinterConnectionUI() {
+    if (!Printer) return;
+    const st = Printer.getStatus();
+
+    // 1. Topbar Printer Button
+    const topBtn = document.getElementById("topPrinterBtn");
+    const topLbl = document.getElementById("topPrinterLabel");
+    if (topBtn && topLbl) {
+      topBtn.classList.toggle("is-connected", st.connected);
+      topLbl.textContent = st.connected ? (st.deviceName.slice(0, 10) || "RP21") : "Printer";
+    }
+
+    // 2. Menu & QR Settings Card Badge & Connect Buttons
+    const badge = document.getElementById("printerConnBadge");
+    const btBtn = document.getElementById("connectBtPrinterBtn");
+    const usbBtn = document.getElementById("connectUsbPrinterBtn");
+    const discBtn = document.getElementById("disconnectPrinterBtn");
+    if (badge) {
+      if (st.connected) {
+        badge.className = "pill ready";
+        badge.textContent = `🟢 Connected: ${st.deviceName} (${st.transport === "usb" ? "USB" : "Bluetooth"})`;
+      } else if (st.isIOS && !st.hasWebBluetooth) {
+        badge.className = "pill preparing";
+        badge.textContent = "🍎 iPad Mode (Share Sheet or Bluefy BLE)";
+      } else {
+        badge.className = "pill completed";
+        badge.textContent = "⚪ Not Connected";
+      }
+    }
+    if (btBtn) {
+      btBtn.style.display = st.hasWebBluetooth ? "inline-flex" : "none";
+      btBtn.textContent = st.connected && st.transport === "bluetooth" ? "🔵 Switch Bluetooth" : "🔵 Connect Bluetooth (RP21)";
+    }
+    if (usbBtn) {
+      usbBtn.style.display = st.hasWebUSB ? "inline-flex" : "none";
+    }
+    if (discBtn) {
+      discBtn.style.display = st.connected ? "inline-flex" : "none";
+    }
+
+    // 3. Device-Specific Setup Guide inside Settings Card
+    const guideBox = document.getElementById("printerDeviceGuideBox");
+    if (guideBox) {
+      if (st.isIOS && !st.hasWebBluetooth) {
+        guideBox.innerHTML = `
+          <strong style="color:var(--espresso);">🍎 Printing from iPad to your ATP RP21 58mm Bluetooth Printer (2 Free Ways):</strong>
+          <div style="margin-top:4px;">
+            1️⃣ <strong>From this Home Screen App:</strong> Install the free <strong>Thermer</strong> (or <strong>Express Thermal Print</strong>) app from the App Store &amp; pair your RP21 inside it once. Then tap <strong>📤 Send to iPad Bluetooth Printer App</strong> on any order to print crisp 58mm receipts &amp; kitchen slips via the iPad Share Sheet!<br/>
+            2️⃣ <strong>1-Tap Instant Direct Bluetooth (No Share Sheet):</strong> Open this POS link inside the free <strong>Bluefy – Web BLE Browser</strong> app on iPad, tap <strong>🔵 Connect Bluetooth (RP21)</strong> once, and every Kitchen Slip &amp; Receipt prints silently in 1 tap!
+          </div>`;
+      } else {
+        guideBox.innerHTML = `
+          <strong style="color:var(--espresso);">⚡ Ready for 1-Tap Direct Printing (ATP RP21 58mm USB + Bluetooth):</strong>
+          <div style="margin-top:3px;">
+            Turn on your RP21 printer, tap <strong>🔵 Connect Bluetooth (RP21)</strong>${st.hasWebUSB ? " or <strong>🔌 USB</strong>" : ""} above (do not pair PIN in system settings first if using BLE — pick RP21 right from the popup), then tap <strong>🧪 Test Print (58mm)</strong>!
+          </div>`;
+      }
+    }
+
+    // 4. Refresh Print Modal buttons if currently open
+    if (document.getElementById("thermalPrintModal").classList.contains("open")) {
+      refreshThermalModalControls();
+    }
+  }
+
+  function refreshThermalModalControls() {
+    if (!Printer || !activePrintOrder) return;
+    const st = Printer.getStatus();
+
+    document.querySelectorAll("#thermalModeTabs .tp-mode-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tpmode === activePrintMode);
+    });
+
+    const wrap = document.getElementById("thermalPreviewPaperWrap");
+    if (wrap) {
+      wrap.innerHTML = Printer.renderPreviewHtml(activePrintOrder, activePrintMode, false);
+    }
+
+    const connStrip = document.getElementById("thermalModalConnStatus");
+    const directBtn = document.getElementById("tpDirectPrintBtn");
+    const iosShareBtn = document.getElementById("tpIosSharePrintBtn");
+    const rawBtBtn = document.getElementById("tpRawBtPrintBtn");
+
+    if (st.connected) {
+      connStrip.className = "tp-conn-strip connected";
+      connStrip.textContent = `🟢 Ready on ${st.deviceName} (${st.transport === "usb" ? "USB" : "Bluetooth"}) — Tap below for instant 58mm print!`;
+      directBtn.style.display = "inline-flex";
+      directBtn.textContent = `⚡ Print ${modeDisplayLabel(activePrintMode)} Now`;
+      iosShareBtn.style.display = st.canShareFiles ? "inline-flex" : "none";
+      if (st.canShareFiles) iosShareBtn.style.background = "var(--espresso-light)";
+    } else if (st.hasWebBluetooth) {
+      connStrip.className = "tp-conn-strip";
+      connStrip.textContent = st.hasRememberedBtDevice
+        ? "🔵 RP21 Bluetooth disconnected temporarily — tap below to auto-reconnect & print!"
+        : "🔵 Tap below to pair your ATP RP21 58mm Bluetooth printer & print immediately.";
+      directBtn.style.display = "inline-flex";
+      directBtn.textContent = st.hasRememberedBtDevice
+        ? `🔵 Reconnect & Print ${modeDisplayLabel(activePrintMode)}`
+        : `🔵 Connect Bluetooth (RP21) & Print`;
+      iosShareBtn.style.display = st.canShareFiles && st.isIOS ? "inline-flex" : "none";
+    } else if (st.isIOS) {
+      connStrip.className = "tp-conn-strip";
+      connStrip.innerHTML = `🍎 <strong>iPad Bluetooth Print:</strong> Tap <strong>Send to iPad Bluetooth Printer App</strong> to print via <em>Thermer</em> / <em>Express Thermal Print</em> (or use <em>Bluefy</em> app for 1-tap direct BLE).`;
+      directBtn.style.display = "none";
+      iosShareBtn.style.display = "inline-flex";
+      iosShareBtn.style.background = "var(--caramel)";
+      iosShareBtn.textContent = `📤 Send ${modeDisplayLabel(activePrintMode)} to iPad Printer App`;
+    } else {
+      connStrip.className = "tp-conn-strip";
+      connStrip.textContent = "🖨️ Use 58mm System / USB Print below (or open in Chrome/Edge for direct Bluetooth).";
+      directBtn.style.display = "none";
+      iosShareBtn.style.display = st.canShareFiles ? "inline-flex" : "none";
+    }
+
+    if (rawBtBtn) {
+      rawBtBtn.style.display = st.isAndroid ? "inline-flex" : "none";
+    }
+  }
+
+  function openThermalPrintModal(order, initialMode) {
+    if (!Printer || !order) return;
+    activePrintOrder = order;
+    activePrintMode = ["both", "kitchen", "receipt"].includes(initialMode) ? initialMode : "both";
+    const numTxt = order.orderNumber ? `#${order.orderNumber}` : (order.isDraft ? "Pre-Bill / Draft" : "Order");
+    document.getElementById("thermalPrintModalTitle").textContent = `🖨️ Print ${numTxt} — ${order.customerName || "Walk-in"}`;
+    refreshThermalModalControls();
+    document.getElementById("thermalPrintModal").classList.add("open");
+  }
+
+  function closeThermalPrintModalFn() {
+    document.getElementById("thermalPrintModal").classList.remove("open");
+  }
+
+  async function handleOrderPrintAction(order, mode, fromAutoConfirm) {
+    if (!Printer || !order) return;
+    const st = Printer.getStatus();
+    if (st.connected || st.hasRememberedBtDevice) {
+      try {
+        await Printer.printDirectEscPos(order, mode);
+        const numLabel = order.orderNumber ? `#${order.orderNumber}` : "Slip";
+        if (document.getElementById("tab-register").classList.contains("active")) {
+          showPostOrderNoteToast(order, `🖨️ Sent ${modeDisplayLabel(mode)} (${numLabel}) to printer!`);
+        }
+        return;
+      } catch (err) {
+        // Fall through to preview modal so staff never lose the print job
+      }
+    }
+    openThermalPrintModal(order, mode);
+  }
+
+  function triggerAutoPrintAfterConfirm(order) {
+    if (!Printer || !order) return;
+    const cfg = Printer.getConfig();
+    if (!cfg.autoPrintMode || cfg.autoPrintMode === "off") return;
+    handleOrderPrintAction(order, cfg.autoPrintMode, true);
+  }
+
+  function initThermalPrinterUI() {
+    if (!Printer) return;
+    Printer.onStatusChange(updatePrinterConnectionUI);
+    populatePrinterSettingsForm();
+    updatePrinterConnectionUI();
+
+    // Topbar Printer Button -> jump straight to Printer Settings card in Menu & QR
+    const topBtn = document.getElementById("topPrinterBtn");
+    if (topBtn) {
+      topBtn.addEventListener("click", () => {
+        switchToTab("menu-qr");
+        const card = document.getElementById("thermalPrinterCard");
+        if (card && typeof card.scrollIntoView === "function") {
+          card.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+
+    // Checkout Modal quick "Print on Confirm" pills (saves preference immediately!)
+    document.querySelectorAll("#checkoutPrintPills .chk-print-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        const nextMode = pill.dataset.apmode || "off";
+        Printer.saveConfig({ autoPrintMode: nextMode });
+        populatePrinterSettingsForm();
+      });
+    });
+
+    // Post-order toast 1-tap print buttons
+    const bindToastPrint = (btnId, mode) => {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      btn.addEventListener("click", () => {
+        const ord = orders.find((x) => x.id === postOrderToastOrderId);
+        if (ord) handleOrderPrintAction(ord, mode, false);
+      });
+    };
+    bindToastPrint("postOrderPrintKitchenBtn", "kitchen");
+    bindToastPrint("postOrderPrintReceiptBtn", "receipt");
+    bindToastPrint("postOrderPrintBothBtn", "both");
+
+    // Register sidebar Draft / Pre-Bill print preview button
+    const draftBtn = document.getElementById("previewDraftSlipBtn");
+    if (draftBtn) {
+      draftBtn.addEventListener("click", () => {
+        if (cart.length === 0) return;
+        openThermalPrintModal(buildCurrentCartDraftOrder(), "kitchen");
+      });
+    }
+
+    // Menu & QR Printer Settings Card buttons
+    const btBtn = document.getElementById("connectBtPrinterBtn");
+    if (btBtn) {
+      btBtn.addEventListener("click", async () => {
+        const orig = btBtn.textContent;
+        btBtn.disabled = true;
+        btBtn.textContent = "🔵 Scanning...";
+        try {
+          await Printer.connectBluetooth();
+        } catch (err) {
+          if (!err || err.name !== "NotFoundError") {
+            alert(err && err.message ? err.message : String(err));
+          }
+        } finally {
+          btBtn.disabled = false;
+          btBtn.textContent = orig;
+          updatePrinterConnectionUI();
+        }
+      });
+    }
+
+    const usbBtn = document.getElementById("connectUsbPrinterBtn");
+    if (usbBtn) {
+      usbBtn.addEventListener("click", async () => {
+        try {
+          await Printer.connectUSB();
+        } catch (err) {
+          if (!err || err.name !== "NotFoundError") {
+            alert(err && err.message ? err.message : String(err));
+          }
+        } finally {
+          updatePrinterConnectionUI();
+        }
+      });
+    }
+
+    const discBtn = document.getElementById("disconnectPrinterBtn");
+    if (discBtn) {
+      discBtn.addEventListener("click", async () => {
+        await Printer.disconnect();
+        updatePrinterConnectionUI();
+      });
+    }
+
+    const savePrinterCfgFromDom = () => {
+      Printer.saveConfig({
+        autoPrintMode: document.getElementById("printerAutoPrintSelect").value || "off",
+        paperWidth: document.getElementById("printerPaperWidthSelect").value === "80" ? "80" : "58",
+        feedLines: Number(document.getElementById("printerFeedLinesSelect").value) || 4,
+        storeSubtitle: document.getElementById("printerSubtitleInput").value.trim(),
+        storeHeaderNote: document.getElementById("printerHeaderNoteInput").value.trim(),
+        receiptFooter: document.getElementById("printerFooterInput").value.trim(),
+        kitchenLargeItems: document.getElementById("printerKitchenLargeChk").checked
+      });
+      syncCheckoutPrintPillsUI();
+    };
+
+    ["printerAutoPrintSelect", "printerPaperWidthSelect", "printerFeedLinesSelect", "printerKitchenLargeChk"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", savePrinterCfgFromDom);
+    });
+
+    const saveCfgBtn = document.getElementById("savePrinterSettingsBtn");
+    if (saveCfgBtn) {
+      saveCfgBtn.addEventListener("click", () => {
+        savePrinterCfgFromDom();
+        saveCfgBtn.textContent = "✓ Printer Settings Saved!";
+        setTimeout(() => {
+          saveCfgBtn.textContent = "💾 Save Printer Settings";
+        }, 1800);
+      });
+    }
+
+    const testBtn = document.getElementById("testThermalPrintBtn");
+    if (testBtn) {
+      testBtn.addEventListener("click", () => {
+        savePrinterCfgFromDom();
+        const sampleOrd = Printer.buildSampleTestOrder();
+        openThermalPrintModal(sampleOrd, "both");
+      });
+    }
+
+    // Thermal Print Preview Modal controls
+    document.getElementById("closeThermalPrintModal").addEventListener("click", closeThermalPrintModalFn);
+    document.getElementById("cancelThermalPrintBtn").addEventListener("click", closeThermalPrintModalFn);
+
+    document.querySelectorAll("#thermalModeTabs .tp-mode-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        activePrintMode = tab.dataset.tpmode || "both";
+        refreshThermalModalControls();
+      });
+    });
+
+    document.getElementById("tpDirectPrintBtn").addEventListener("click", async () => {
+      if (!activePrintOrder) return;
+      const btn = document.getElementById("tpDirectPrintBtn");
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "🖨️ Printing...";
+      try {
+        const st = Printer.getStatus();
+        if (!st.connected && !st.hasRememberedBtDevice) {
+          await Printer.connectBluetooth();
+        }
+        await Printer.printDirectEscPos(activePrintOrder, activePrintMode);
+        closeThermalPrintModalFn();
+      } catch (err) {
+        if (!err || err.name !== "NotFoundError") {
+          alert("Bluetooth/USB print message: " + (err && err.message ? err.message : String(err)));
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+        updatePrinterConnectionUI();
+      }
+    });
+
+    document.getElementById("tpIosSharePrintBtn").addEventListener("click", async () => {
+      if (!activePrintOrder) return;
+      try {
+        await Printer.shareThermalImage(activePrintOrder, activePrintMode);
+      } catch (err) {
+        if (!err || err.name !== "AbortError") {
+          alert("Share to printer error: " + (err && err.message ? err.message : String(err)));
+        }
+      }
+    });
+
+    document.getElementById("tpRawBtPrintBtn").addEventListener("click", () => {
+      if (!activePrintOrder) return;
+      Printer.sendViaAndroidRawBT(activePrintOrder, activePrintMode);
+    });
+
+    document.getElementById("tpSystemPrintBtn").addEventListener("click", () => {
+      if (!activePrintOrder) return;
+      Printer.printViaSystem58mm(activePrintOrder, activePrintMode);
+    });
+
+    document.getElementById("tpOpenSettingsLinkBtn").addEventListener("click", () => {
+      closeThermalPrintModalFn();
+      switchToTab("menu-qr");
+      const card = document.getElementById("thermalPrinterCard");
+      if (card && typeof card.scrollIntoView === "function") {
+        card.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  }
+
   syncViewportAndScreenLift();
   refreshBestSellersAndSync(false);
   renderCategories();
@@ -5947,6 +6482,7 @@
   renderQrTogglePill();
   renderSavedPresetsManager();
   updateSheetsSyncUI();
+  initThermalPrinterUI();
   initCloudIntegration();
   scheduleSheetsSync(false);
   if (sheetsConfig.webhookUrl && navigator.onLine) {

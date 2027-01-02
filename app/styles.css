@@ -37,6 +37,16 @@ html, body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+}
+
+button,
+.nav-tab,
+.cat-pill,
+.item-card,
+.pill,
+.checklist-item-row,
+.status-pill {
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -45,8 +55,14 @@ button, input, select, textarea {
   touch-action: manipulation;
 }
 
-input, textarea, select {
-  user-select: text;
+input,
+textarea,
+select,
+[contenteditable="true"] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default;
+  pointer-events: auto;
 }
 
 /* App Shell — anchored to visualViewport (--vv-top / --app-height) so iOS/iPadOS keyboard panning never leaves an empty brown wall */
@@ -384,9 +400,10 @@ input, textarea, select {
   border-radius: 12px;
   padding: 9px 12px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   box-shadow: 0 10px 24px rgba(25, 14, 9, 0.28);
 }
 
@@ -396,6 +413,35 @@ input, textarea, select {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 140px;
+}
+
+.post-order-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.post-order-print-btn {
+  border: 1px solid rgba(255, 224, 189, 0.38);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.post-order-print-btn.primary {
+  background: var(--green);
+  border-color: rgba(167, 243, 208, 0.55);
+}
+
+.post-order-print-btn:active {
+  transform: scale(0.96);
 }
 
 .post-order-note-btn {
@@ -1884,13 +1930,14 @@ html.keyboard-open .lock-overlay {
 }
 
 @media print {
-  body * {
+  body:not(.printing-thermal-slip) * {
     visibility: hidden;
   }
-  #printableArea, #printableArea * {
+  body:not(.printing-thermal-slip) #printableArea,
+  body:not(.printing-thermal-slip) #printableArea * {
     visibility: visible;
   }
-  #printableArea {
+  body:not(.printing-thermal-slip) #printableArea {
     position: fixed;
     inset: 0;
     background: #fff;
@@ -1900,6 +1947,318 @@ html.keyboard-open .lock-overlay {
     align-items: center;
     justify-content: center;
   }
+
+  /* 58mm / 80mm Continuous Roll Thermal System Print Mode (ATP RP21 USB / Driver) */
+  body.printing-thermal-slip {
+    background: #fff !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  body.printing-thermal-slip > *:not(#printableArea) {
+    display: none !important;
+  }
+  body.printing-thermal-slip #printableArea {
+    display: block !important;
+    position: static !important;
+    width: 48mm !important;
+    max-width: 48mm !important;
+    margin: 0 !important;
+    padding: 1mm 0 4mm !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+  body.printing-thermal-slip #printableArea.thermal-80mm {
+    width: 72mm !important;
+    max-width: 72mm !important;
+  }
+  body.printing-thermal-slip .tp-paper {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  body.printing-thermal-slip .tp-system-pagebreak {
+    text-align: center;
+    font-family: "SFMono-Regular", Consolas, "Courier New", monospace;
+    font-size: 9pt;
+    font-weight: 700;
+    margin: 4mm 0;
+    padding: 2mm 0;
+    border-top: 1px dashed #000;
+    page-break-after: always;
+    break-after: page;
+  }
+}
+
+/* ==========================================================================
+   58MM THERMAL PRINTER UI, PREVIEW PAPER ROLL & CHECKOUT AUTO-PRINT BAR
+   ========================================================================== */
+.printer-top-btn {
+  width: auto !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  font-weight: 800;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.printer-top-btn.is-connected {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(36, 122, 70, 0.35);
+}
+
+.printer-top-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+  flex-shrink: 0;
+}
+
+.printer-top-btn.is-connected .printer-top-dot {
+  background: #4ade80;
+}
+
+.printer-guide-box {
+  background: var(--cream);
+  border: 1.5px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 13px;
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.45;
+  margin-bottom: 12px;
+}
+
+.printer-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.checkout-print-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: #faf6f0;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 11px;
+}
+
+.checkout-print-label {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--espresso);
+}
+
+.checkout-print-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.chk-print-pill {
+  border: 1.5px solid var(--border);
+  background: #fff;
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.chk-print-pill.active {
+  background: var(--espresso);
+  border-color: var(--espresso);
+  color: #fff;
+}
+
+.order-print-row {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+}
+
+.btn-order-print {
+  flex: 1;
+  min-height: 36px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1.5px solid #dccab8;
+  background: #fdf9f3;
+  color: var(--espresso);
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.btn-order-print:active {
+  background: #f6e7d4;
+}
+
+.tp-mode-tabs {
+  display: flex;
+  background: var(--sand);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.tp-mode-tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 8px 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tp-mode-tab.active {
+  background: #fff;
+  color: var(--espresso);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.tp-conn-strip {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--cream);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.tp-conn-strip.connected {
+  background: var(--green-bg);
+  border-color: #b7dfc2;
+  color: var(--green);
+  font-weight: 700;
+}
+
+.tp-preview-viewport {
+  background: #e8e0d5;
+  border: 1.5px inset #d6c8b8;
+  border-radius: 12px;
+  padding: 14px 10px;
+  max-height: 44vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  justify-content: center;
+}
+
+.tp-paper {
+  background: #fff;
+  color: #000;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, "Courier New", monospace;
+  padding: 12px 10px 18px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  border-top: 3px zig-zag #ddd;
+  line-height: 1.32;
+}
+
+.tp-paper.paper-58mm {
+  width: 248px;
+  font-size: 11.5px;
+}
+
+.tp-paper.paper-80mm {
+  width: 345px;
+  font-size: 11.5px;
+}
+
+.tp-line {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #000;
+}
+
+.tp-align-center {
+  text-align: center;
+}
+
+.tp-align-right {
+  text-align: right;
+}
+
+.tp-bold {
+  font-weight: 800;
+}
+
+.tp-size-tall {
+  font-size: 13.5px;
+  font-weight: 900;
+  line-height: 1.28;
+  margin: 1px 0;
+}
+
+.tp-size-big {
+  font-size: 15.5px;
+  font-weight: 900;
+  line-height: 1.25;
+  letter-spacing: 0.4px;
+  margin: 2px 0;
+}
+
+.tp-size-small {
+  font-size: 10px;
+}
+
+.tp-invert {
+  background: #000;
+  color: #fff !important;
+  padding: 2px 6px;
+  margin: 2px 0;
+  display: block;
+}
+
+.tp-hr {
+  border-top: 1px dashed #000;
+  margin: 5px 0;
+}
+
+.tp-hr.tp-hr-double {
+  border-top: 2px solid #000;
+}
+
+.tp-tear-divider {
+  margin: 14px -10px;
+  border-top: 2px dashed #8c7a6b;
+  text-align: center;
+  position: relative;
+}
+
+.tp-tear-divider span {
+  position: relative;
+  top: -9px;
+  background: #e8e0d5;
+  color: #5c4b3e;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.tp-action-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
 /* ==========================================================================
