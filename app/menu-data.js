@@ -2,7 +2,7 @@
 // Works offline across both POS (index.html) and Customer QR Menu (menu.html)
 
 // Bump alongside CACHE_NAME in sw.js whenever deploying a new build
-window.TAMBAYAN_APP_VERSION = "v1.40";
+window.TAMBAYAN_APP_VERSION = "v1.42";
 
 window.TAMBAYAN_MODIFIER_GROUPS = {
   temp: {

@@ -28,9 +28,19 @@
   let pendingSwReload = false;
   function trySafeSwReload() {
     if (!pendingSwReload) return;
+    const custInp = document.getElementById("customerNameInput");
+    const typingCustName = Boolean(custInp && custInp.value && custInp.value.trim().length > 0);
+    const focusedInput = typeof isEditableInput === "function" && isEditableInput(document.activeElement);
+    const syncBusy = Boolean(
+      (typeof sheetsSyncInFlight !== "undefined" && sheetsSyncInFlight) ||
+      (typeof cloudBatchPushInFlight !== "undefined" && cloudBatchPushInFlight)
+    );
     const hasActiveWork =
       (Array.isArray(cart) && cart.length > 0) ||
       Boolean(editingQrOrder) ||
+      typingCustName ||
+      focusedInput ||
+      syncBusy ||
       Boolean(document.querySelector(".modal-backdrop.open"));
     if (!hasActiveWork) {
       pendingSwReload = false;
@@ -516,8 +526,8 @@
     const regInput = document.getElementById("customerNameInput");
     if (regInput) {
       regInput.placeholder = required
-        ? "Customer Name * (Required — ask customer)"
-        : "Customer Name (Optional, e.g. Juan)";
+        ? "Customer Name * (Required)"
+        : "Customer Name (Optional)";
     }
 
     const chkLabel = document.getElementById("checkoutCustomerLabel");
@@ -610,7 +620,13 @@
     const txt = document.getElementById("netText");
     if (online) {
       dot.classList.remove("offline");
-      txt.textContent = Cloud.isConfigured && staffUser ? "Live QR • Synced" : "Online • Staff Locked";
+      txt.textContent = IS_MOCK
+        ? "Sandbox • Ready"
+        : !Cloud.isConfigured
+        ? "Local • Ready"
+        : staffUser
+        ? "Live QR • Synced"
+        : "Online • PIN Locked";
     } else {
       dot.classList.add("offline");
       txt.textContent = "Offline • Saving Locally";
@@ -864,21 +880,54 @@
       });
     }
 
-    lockPosBtn.addEventListener("click", async () => {
-      if (confirm("Lock this POS tablet? Note: Live QR Phone Orders & Cloud Sync will pause on this tablet until you enter the Staff PIN again.")) {
-        await Cloud.signOutStaff();
+    lockPosBtn.addEventListener("click", () => {
+      if (window.TambayanSafety) {
+        window.TambayanSafety.confirmProtectedAction({
+          tone: "amber",
+          title: "🔒 Lock This POS Tablet?",
+          summaryHtml: `Locking signs out the counter screen until a Staff PIN is entered again.<div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Note: Live QR Phone Order alerts &amp; Cloud Sync pause while locked.</div>`,
+          cooldownSec: 0,
+          confirmLabel: "🔒 Lock POS Now",
+          cancelLabel: "Stay Unlocked",
+          onConfirm: async () => {
+            window.TambayanSafety.lockAdminSession();
+            await Cloud.signOutStaff();
+          }
+        });
+      } else if (confirm("Lock this POS tablet?")) {
+        Cloud.signOutStaff();
       }
     });
 
-    qrToggleBtn.addEventListener("click", async () => {
-      const nextOpen = !storeConfig.qrOrderingOpen;
-      storeConfig.qrOrderingOpen = nextOpen;
-      saveLocalStoreConfig();
-      renderQrTogglePill();
-      try {
-        await Cloud.updateStoreConfig({ qrOrderingOpen: nextOpen });
-      } catch (e) {
-        alert("Could not update QR status — check internet connection.");
+    qrToggleBtn.addEventListener("click", () => {
+      const currentlyOpen = Boolean(storeConfig.qrOrderingOpen);
+      const applyQrOpenToggle = async (nextOpen) => {
+        recordAutoSafetySnapshot(nextOpen ? "Before re-opening QR Phone Ordering" : "Before pausing QR Phone Ordering", false);
+        storeConfig.qrOrderingOpen = nextOpen;
+        saveLocalStoreConfig();
+        renderQrTogglePill();
+        try {
+          await Cloud.updateStoreConfig({ qrOrderingOpen: nextOpen });
+        } catch (e) {
+          alert("Could not update QR status — check internet connection.");
+        }
+      };
+
+      if (currentlyOpen && window.TambayanSafety) {
+        window.TambayanSafety.confirmProtectedAction({
+          tone: "amber",
+          title: "⏸️ Pause Customer Phone QR Ordering?",
+          summaryHtml: `<strong>Customers scanning table QR codes will NOT be able to submit orders</strong> while QR ordering is paused.`,
+          checkboxText: "I want to temporarily pause customer phone self-ordering.",
+          cooldownSec: 2,
+          requirePin: !isAdminUnlockedNow(),
+          verifyPinFn: requireVerifiedStaffPin,
+          confirmLabel: "⏸️ Pause QR Ordering",
+          cancelLabel: "Keep QR Open",
+          onConfirm: () => applyQrOpenToggle(false)
+        });
+      } else {
+        guardAdminAction("Re-open Customer Phone QR Ordering", () => applyQrOpenToggle(true));
       }
     });
   }
@@ -1093,25 +1142,67 @@
     }
   }
 
-  // Navigation Tabs
+  // Navigation Tabs & Organized Settings Hub Sub-Navigation
+  let activeSettingsSection = "menu";
+
+  function switchSettingsSection(sectionKey) {
+    const valid = ["menu", "printer", "qr", "pos", "backups"];
+    activeSettingsSection = valid.includes(sectionKey) ? sectionKey : "menu";
+
+    document.querySelectorAll("#settingsSubNav .settings-nav-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.snav === activeSettingsSection);
+    });
+    document.querySelectorAll(".settings-pane").forEach((pane) => {
+      pane.classList.toggle("active", pane.id === "spane-" + activeSettingsSection);
+    });
+
+    const scrollWrap = document.getElementById("settingsContentScroll");
+    if (scrollWrap) scrollWrap.scrollTop = 0;
+
+    if (activeSettingsSection === "menu") {
+      renderMenuManager();
+      renderSavedPresetsManager();
+    } else if (activeSettingsSection === "qr") {
+      renderQrPreview();
+      populateQrSettingsForm();
+    } else if (activeSettingsSection === "pos") {
+      populateQrSettingsForm();
+    } else if (activeSettingsSection === "backups") {
+      renderSnapshotsTimeline();
+    }
+  }
+
+  function openSettingsSection(sectionKey) {
+    switchToTab("menu-qr");
+    switchSettingsSection(sectionKey);
+  }
+
   function switchToTab(tabName) {
+    const resolvedTab = tabName === "settings" ? "menu-qr" : tabName;
     document.querySelectorAll(".nav-tab").forEach((b) => {
-      b.classList.toggle("active", b.dataset.tab === tabName);
+      b.classList.toggle("active", b.dataset.tab === resolvedTab);
     });
     document.querySelectorAll(".view-panel").forEach((p) => p.classList.remove("active"));
-    document.getElementById("tab-" + tabName).classList.add("active");
-    if (tabName === "orders") renderOrders();
-    if (tabName === "sales") {
+    document.getElementById("tab-" + resolvedTab).classList.add("active");
+    if (resolvedTab === "orders") renderOrders();
+    if (resolvedTab === "sales") {
       renderSales();
       runRoutineAutoSyncTick(true);
     }
-    if (tabName === "menu-qr") {
+    if (resolvedTab === "menu-qr") {
       renderMenuManager();
       renderQrPreview();
       populateQrSettingsForm();
       renderSavedPresetsManager();
+      renderSnapshotsTimeline();
+      updateAdminGuardBannerUI();
+      switchSettingsSection(activeSettingsSection);
     }
   }
+
+  document.querySelectorAll("#settingsSubNav .settings-nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchSettingsSection(btn.dataset.snav));
+  });
 
   document.querySelectorAll(".nav-tab").forEach((btn) => {
     btn.addEventListener("click", () => switchToTab(btn.dataset.tab));
@@ -1217,7 +1308,7 @@
         const item = menuItems.find((m) => m.id === card.dataset.id);
         if (!item) return;
         if (!item.available) {
-          alert(`"${item.name}" is currently marked Sold Out. You can re-enable it in Menu & QR.`);
+          alert(`"${item.name}" is currently marked Sold Out. You can re-enable it in Settings → Menu & Add-Ons.`);
           return;
         }
         if (window.getTambayanItemModifiers(item).length > 0) {
@@ -1710,9 +1801,17 @@
     const togglePresetEditBtn = document.getElementById("togglePresetEditBtn");
     if (togglePresetEditBtn) {
       togglePresetEditBtn.addEventListener("click", () => {
-        snapshotDraftInputsFromDom();
-        presetEditMode = !presetEditMode;
-        renderModifierBody();
+        if (!presetEditMode) {
+          guardAdminAction("Edit Saved Add-on Shortcuts", () => {
+            snapshotDraftInputsFromDom();
+            presetEditMode = true;
+            renderModifierBody();
+          });
+        } else {
+          snapshotDraftInputsFromDom();
+          presetEditMode = false;
+          renderModifierBody();
+        }
       });
     }
 
@@ -1751,10 +1850,13 @@
     body.querySelectorAll("button[data-mpresetdel]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const preset = getAddonPresets().find((p) => p.id === btn.dataset.mpresetdel);
-        if (preset && !confirm(`Delete saved quick button "${preset.name}"?`)) return;
-        snapshotDraftInputsFromDom();
-        saveAddonPresets(getAddonPresets().filter((p) => p.id !== btn.dataset.mpresetdel));
-        renderModifierBody();
+        if (!preset) return;
+        guardAdminAction(`Delete Saved Shortcut "${preset.name}"`, () => {
+          recordAutoSafetySnapshot(`Before deleting saved shortcut "${preset.name}"`, true);
+          snapshotDraftInputsFromDom();
+          saveAddonPresets(getAddonPresets().filter((p) => p.id !== btn.dataset.mpresetdel));
+          renderModifierBody();
+        });
       });
     });
 
@@ -2001,7 +2103,11 @@
 
     const list = document.getElementById("cartList");
     if (cart.length === 0) {
-      list.innerHTML = `<div class="cart-empty">Tap any item on the left to build an order.</div>`;
+      list.innerHTML = `<div class="cart-empty">
+        <div class="cart-empty-icon">☕</div>
+        <div class="cart-empty-title">No items in ticket yet</div>
+        <div class="cart-empty-sub">Tap any drink or meal on the left to build an order.</div>
+      </div>`;
     } else {
       list.innerHTML = cart.map((c, idx) => {
         const isPika = c.unitPrice <= 20;
@@ -2082,6 +2188,8 @@
     }
 
     document.getElementById("cartCountLabel").textContent = count;
+    const topTicketCountEl = document.getElementById("ticketTopCountBadge");
+    if (topTicketCountEl) topTicketCountEl.textContent = count;
     document.getElementById("subtotalLabel").textContent = formatPHP(subtotal);
     const takeoutLine = document.getElementById("takeoutFeeLine");
     if (takeoutFee > 0) {
@@ -2100,6 +2208,7 @@
     }
     document.getElementById("grandTotalLabel").textContent = formatPHP(grandTotal);
 
+    disarmClearCartButton();
     const chargeBtn = document.getElementById("chargeBtn");
     if (cart.length === 0 && editingQrOrder) {
       if (isAlreadyPaidOrder(editingQrOrder)) {
@@ -2160,8 +2269,34 @@
   });
   document.getElementById("customDiscountInput").addEventListener("input", renderCart);
 
+  let clearCartArmedTimer = null;
+  function disarmClearCartButton() {
+    if (clearCartArmedTimer) {
+      clearTimeout(clearCartArmedTimer);
+      clearCartArmedTimer = null;
+    }
+    const clrBtn = document.getElementById("clearCartBtn");
+    if (clrBtn) {
+      clrBtn.classList.remove("is-armed");
+      clrBtn.textContent = "Clear";
+    }
+  }
+
   document.getElementById("clearCartBtn").addEventListener("click", () => {
     if (cart.length === 0 && !editingQrOrder) return;
+    const totalUnits = cart.reduce((s, c) => s + (Number(c.qty) || 1), 0);
+    const needsSecondTap = totalUnits >= 2 || Boolean(editingQrOrder) || cart.some((c) => (c.mods && c.mods.length > 0) || c.note);
+    const clrBtn = document.getElementById("clearCartBtn");
+
+    if (needsSecondTap && clrBtn && !clrBtn.classList.contains("is-armed")) {
+      clrBtn.classList.add("is-armed");
+      clrBtn.textContent = "⚠️ Clear?";
+      if (clearCartArmedTimer) clearTimeout(clearCartArmedTimer);
+      clearCartArmedTimer = setTimeout(disarmClearCartButton, 3500);
+      return;
+    }
+
+    disarmClearCartButton();
     editingQrOrder = null;
     cart = [];
     takeoutBoxes = 0;
@@ -2799,32 +2934,57 @@
 
   const completeAllActiveBtn = document.getElementById("completeAllActiveOrdersBtn");
   if (completeAllActiveBtn) {
-    completeAllActiveBtn.addEventListener("click", async () => {
+    completeAllActiveBtn.addEventListener("click", () => {
       const activeList = orders.filter((o) => o.status === "preparing" || o.status === "ready");
       if (activeList.length === 0) return;
       const totalAmt = activeList.reduce((s, o) => s + (Number(o.total) || 0), 0);
-      const ok = confirm(
-        `Mark all ${activeList.length} active orders (${formatPHP(totalAmt)}) as Served & Completed?\n\n` +
-        `✓ Clears them from the Active Prep Queue\n` +
-        `✓ Keeps 100% of their sales in Daily Sales & Google Sheets`
-      );
-      if (!ok) return;
-      const nowIso = new Date().toISOString();
-      activeList.forEach((ord) => {
-        if (Array.isArray(ord.items)) {
-          ord.items.forEach((it) => {
-            const q = Math.max(1, Number(it.qty) || 1);
-            it.servedQty = q;
-            it.served = true;
-          });
-        }
-        ord.status = "completed";
-        ord.updatedAt = nowIso;
+      let unservedCount = 0;
+      activeList.forEach((o) => {
+        unservedCount += getOrderServeStats(o).missingUnits;
       });
-      saveOrders();
-      renderOrders();
-      if (Cloud.isConfigured && staffUser && navigator.onLine) {
-        batchUpsertOrdersToCloud(activeList, true).catch(() => {});
+
+      const runMarkAllServed = () => {
+        const nowIso = new Date().toISOString();
+        activeList.forEach((ord) => {
+          if (Array.isArray(ord.items)) {
+            ord.items.forEach((it) => {
+              const q = Math.max(1, Number(it.qty) || 1);
+              it.servedQty = q;
+              it.served = true;
+            });
+          }
+          ord.status = "completed";
+          ord.updatedAt = nowIso;
+        });
+        saveOrders();
+        renderOrders();
+        if (Cloud.isConfigured && staffUser && navigator.onLine) {
+          batchUpsertOrdersToCloud(activeList, true).catch(() => {});
+        }
+      };
+
+      if (window.TambayanSafety) {
+        window.TambayanSafety.confirmProtectedAction({
+          tone: unservedCount > 0 ? "amber" : "green",
+          title: `✅ Mark All ${activeList.length} Active Orders Served?`,
+          summaryHtml: `
+            <div>Marks <strong>${activeList.length} active orders (${formatPHP(totalAmt)})</strong> as Completed &amp; clears them from the Active Prep screen.</div>
+            <div style="font-size:12px;color:var(--green);font-weight:700;margin-top:4px;">✓ Keeps 100% of sales in Daily Sales &amp; Google Sheets.</div>
+          `,
+          warningHtml: unservedCount > 0
+            ? `<div class="void-danger-headline">⚠️ ${unservedCount} ${unservedCount === 1 ? "item is" : "items are"} still unchecked as unserved!</div>
+               <div class="void-danger-copy">Make sure the kitchen &amp; counter have actually served all orders before clearing the prep queue.</div>`
+            : "",
+          checkboxText: unservedCount > 0
+            ? `I confirm all ${activeList.length} orders have already been served to customers.`
+            : "",
+          cooldownSec: 2,
+          confirmLabel: `✅ Mark All ${activeList.length} Served`,
+          cancelLabel: "Keep in Prep Queue",
+          onConfirm: runMarkAllServed
+        });
+      } else if (confirm(`Mark all ${activeList.length} active orders (${formatPHP(totalAmt)}) as Served?`)) {
+        runMarkAllServed();
       }
     });
   }
@@ -3173,19 +3333,19 @@
     });
 
     document.getElementById("salesStatsGrid").innerHTML = `
-      <div class="stat-card"><div class="stat-label">Total Sales (${escapeHtml(targetDate)})</div><div class="stat-value">${formatPHP(gross)}</div></div>
+      <div class="stat-card featured"><div class="stat-label">Total Sales (${escapeHtml(targetDate)})</div><div class="stat-value">${formatPHP(gross)}</div></div>
       <div class="stat-card"><div class="stat-label">Verified Orders</div><div class="stat-value">${dayOrders.length}</div></div>
-      <div class="stat-card"><div class="stat-label">Cash</div><div class="stat-value">${formatPHP(byPay["Cash"] || 0)}</div></div>
-      <div class="stat-card"><div class="stat-label">GCash</div><div class="stat-value">${formatPHP(byPay["GCash"] || 0)}</div></div>
-      <div class="stat-card"><div class="stat-label">Maya / Bank</div><div class="stat-value">${formatPHP((byPay["Maya"] || 0) + (byPay["Bank / Card"] || 0))}</div></div>
+      <div class="stat-card"><div class="stat-label">💵 Cash</div><div class="stat-value">${formatPHP(byPay["Cash"] || 0)}</div></div>
+      <div class="stat-card"><div class="stat-label">📱 GCash</div><div class="stat-value">${formatPHP(byPay["GCash"] || 0)}</div></div>
+      <div class="stat-card"><div class="stat-label">💳 Maya / Bank</div><div class="stat-value">${formatPHP((byPay["Maya"] || 0) + (byPay["Bank / Card"] || 0))}</div></div>
     `;
 
     const topItems = Object.entries(itemTally)
       .sort((a, b) => b[1].qty - a[1].qty)
       .slice(0, 8);
     document.getElementById("topItemsBody").innerHTML = topItems.length
-      ? topItems.map(([name, st]) => `<tr><td><strong>${escapeHtml(name)}</strong></td><td>${st.qty}</td><td>${formatPHP(st.rev)}</td></tr>`).join("")
-      : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);">No sales recorded for this date yet.</td></tr>`;
+      ? topItems.map(([name, st]) => `<tr><td><strong>${escapeHtml(name)}</strong></td><td style="font-weight:700;font-variant-numeric:tabular-nums;">${st.qty}</td><td style="text-align:right;font-weight:800;font-variant-numeric:tabular-nums;">${formatPHP(st.rev)}</td></tr>`).join("")
+      : `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);padding:18px;">No sales recorded for this date yet.</td></tr>`;
 
     const allForDate = orders.filter((o) => o.dateStr === targetDate && o.status !== "pending_verification");
     const voidedForDate = allForDate.filter((o) => o.status === "voided");
@@ -4016,8 +4176,10 @@
   }
 
   document.getElementById("importCsvBtn").addEventListener("click", () => {
-    document.getElementById("importCsvFileInput").value = "";
-    document.getElementById("importCsvFileInput").click();
+    guardAdminAction("Import & Merge Sales CSV Backup", () => {
+      document.getElementById("importCsvFileInput").value = "";
+      document.getElementById("importCsvFileInput").click();
+    });
   });
 
   document.getElementById("importCsvFileInput").addEventListener("change", async (ev) => {
@@ -4180,7 +4342,7 @@
         const pushed = await batchUpsertOrdersToCloud(importedList, true);
         cloudMsg = `\n• Cloud / iPad Sync: ${pushed} orders synced to Firebase!`;
       } else if (Cloud.isConfigured && !staffUser) {
-        cloudMsg = `\n• Note: Unlock your Staff PIN in "Menu & QR" so these orders sync to Firebase & your iPad automatically.`;
+        cloudMsg = `\n• Note: Unlock your Staff PIN so these orders sync to Firebase & your iPad automatically.`;
       }
 
       if (sheetsConfig.webhookUrl && navigator.onLine) {
@@ -4599,13 +4761,15 @@
   }
 
   function openSheetsSetupModal() {
-    document.getElementById("sheetsDocUrlInput").value = sheetsConfig.sheetUrl || "";
-    document.getElementById("sheetsWebhookUrlInput").value = sheetsConfig.webhookUrl || "";
-    document.getElementById("sheetsSecretInput").value = sheetsConfig.syncSecret || "";
-    const st = document.getElementById("sheetsModalStatus");
-    st.style.display = "none";
-    st.textContent = "";
-    document.getElementById("sheetsSetupModal").classList.add("open");
+    guardAdminAction("Configure Google Sheets Sync URLs", () => {
+      document.getElementById("sheetsDocUrlInput").value = sheetsConfig.sheetUrl || "";
+      document.getElementById("sheetsWebhookUrlInput").value = sheetsConfig.webhookUrl || "";
+      document.getElementById("sheetsSecretInput").value = sheetsConfig.syncSecret || "";
+      const st = document.getElementById("sheetsModalStatus");
+      st.style.display = "none";
+      st.textContent = "";
+      document.getElementById("sheetsSetupModal").classList.add("open");
+    });
   }
 
   function closeSheetsSetupModal() {
@@ -4668,6 +4832,7 @@
       return;
     }
 
+    recordAutoSafetySnapshot("Before updating Google Sheets Sync links", true);
     sheetsConfig = { sheetUrl, webhookUrl, syncSecret };
     saveLocalSheetsConfig();
     saveSheetsSyncedMap({}); // Force full initial push of all orders
@@ -4728,50 +4893,54 @@
     setScreenLiftSetting(next);
   });
 
-  document.getElementById("toggleRequireCustNameBtn").addEventListener("click", async () => {
+  document.getElementById("toggleRequireCustNameBtn").addEventListener("click", () => {
     const nextRequired = !isCustomerNameRequired();
-    storeConfig.requireCustomerName = nextRequired;
-    saveLocalStoreConfig();
-    updateCustomerNameRequirementUI();
-    if (Cloud.isConfigured && staffUser) {
-      try {
-        await Cloud.updateStoreConfig({ requireCustomerName: nextRequired });
-      } catch (err) {
-        // Saved locally; syncs when connection is available
+    guardAdminAction(nextRequired ? "Enable Mandatory Customer Name" : "Turn Off Mandatory Customer Name", async () => {
+      recordAutoSafetySnapshot(nextRequired ? "Before turning ON Mandatory Customer Name" : "Before turning OFF Mandatory Customer Name", true);
+      storeConfig.requireCustomerName = nextRequired;
+      saveLocalStoreConfig();
+      updateCustomerNameRequirementUI();
+      if (Cloud.isConfigured && staffUser) {
+        try {
+          await Cloud.updateStoreConfig({ requireCustomerName: nextRequired });
+        } catch (err) {}
       }
-    }
+    });
   });
 
-  document.getElementById("saveQrSettingsBtn").addEventListener("click", async () => {
-    const patch = {
-      requirePin: document.getElementById("requirePinCheckbox").checked
-    };
-    const pinCode = document.getElementById("standeePinInput").value.trim();
-    if (patch.requirePin && !pinCode) {
-      alert("Please enter a Standee Code (e.g. 25) when Anti-Prank PIN is enabled.");
-      return;
-    }
-
-    storeConfig = Object.assign({}, storeConfig, patch);
-    saveLocalStoreConfig();
-
-    const btn = document.getElementById("saveQrSettingsBtn");
-    btn.disabled = true;
-    btn.textContent = "Saving...";
-    try {
-      if (Cloud.isConfigured && staffUser) {
-        await Cloud.updateStoreConfig(patch);
-        if (pinCode) await Cloud.setStandeePin(pinCode);
-        alert("Saved & synced live to Customer QR Menu!");
-      } else {
-        alert("Saved locally! Once Firebase is connected, these GCash & QR settings will sync live to customers' phones.");
+  document.getElementById("saveQrSettingsBtn").addEventListener("click", () => {
+    guardAdminAction("Save Phone Self-Ordering Protection Settings", async () => {
+      const patch = {
+        requirePin: document.getElementById("requirePinCheckbox").checked
+      };
+      const pinCode = document.getElementById("standeePinInput").value.trim();
+      if (patch.requirePin && !pinCode) {
+        alert("Please enter a Standee Code (e.g. 25) when Anti-Prank PIN is enabled.");
+        return;
       }
-    } catch (err) {
-      alert("Saved locally, but cloud sync failed: " + err.message);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "💾 Save QR Settings";
-    }
+
+      recordAutoSafetySnapshot("Before updating QR Standee Protection settings", true);
+      storeConfig = Object.assign({}, storeConfig, patch);
+      saveLocalStoreConfig();
+
+      const btn = document.getElementById("saveQrSettingsBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        if (Cloud.isConfigured && staffUser) {
+          await Cloud.updateStoreConfig(patch);
+          if (pinCode) await Cloud.setStandeePin(pinCode);
+          alert("Saved & synced live to Customer QR Menu!");
+        } else {
+          alert("Saved locally! Once Firebase is connected, these QR settings will sync live to customers' phones.");
+        }
+      } catch (err) {
+        alert("Saved locally, but cloud sync failed: " + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "💾 Save QR Settings";
+      }
+    });
   });
 
   // Saved Additionals & Substitutions Quick-Button Preset Manager (Menu & QR Tab)
@@ -4823,10 +4992,12 @@
 
     container.querySelectorAll("button[data-editpreset]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        editingPresetId = btn.dataset.editpreset;
-        renderSavedPresetsManager();
-        const nameInp = container.querySelector('[data-editrow] input[data-editfield="name"]');
-        if (nameInp) { nameInp.focus(); nameInp.select(); }
+        guardAdminAction("Edit Saved Add-on / Substitution Shortcut", () => {
+          editingPresetId = btn.dataset.editpreset;
+          renderSavedPresetsManager();
+          const nameInp = container.querySelector('[data-editrow] input[data-editfield="name"]');
+          if (nameInp) { focusEditableInput(nameInp, true); }
+        });
       });
     });
 
@@ -4867,6 +5038,7 @@
           : p
       );
       editingPresetId = null;
+      recordAutoSafetySnapshot(`Before updating saved shortcut "${cleanName}"`, false);
       saveAddonPresets(next);
     };
 
@@ -4885,9 +5057,24 @@
     container.querySelectorAll("button[data-delpreset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const preset = getAddonPresets().find((p) => p.id === btn.dataset.delpreset);
-        if (preset && !confirm(`Delete saved quick button "${preset.name}"?`)) return;
-        const next = getAddonPresets().filter((p) => p.id !== btn.dataset.delpreset);
-        saveAddonPresets(next);
+        if (!preset) return;
+        if (window.TambayanSafety) {
+          window.TambayanSafety.confirmProtectedAction({
+            tone: "danger",
+            title: `🗑 Delete Saved Shortcut "${preset.name}"?`,
+            summaryHtml: `Removes <strong>${escapeHtml(preset.name)}</strong> (${formatPHP(preset.price)}) from your 1-tap quick add-on buttons.`,
+            willAutoSnapshot: true,
+            cooldownSec: 2,
+            requirePin: !isAdminUnlockedNow(),
+            verifyPinFn: requireVerifiedStaffPin,
+            confirmLabel: `🗑 Delete "${preset.name}"`,
+            onConfirm: () => {
+              recordAutoSafetySnapshot(`Before deleting saved shortcut "${preset.name}"`, true);
+              const next = getAddonPresets().filter((p) => p.id !== btn.dataset.delpreset);
+              saveAddonPresets(next);
+            }
+          });
+        }
       });
     });
   }
@@ -4901,17 +5088,21 @@
 
     if (!cleanName) {
       alert("Please enter a name for the additional or substitution (e.g. Extra Espresso Shot or Oat Milk).");
-      nameEl.focus();
+      focusEditableInput(nameEl, false);
       return;
     }
-    const price = Number(priceEl.value) || 0;
-    upsertSinglePreset(kind, cleanName, price, scope);
-    nameEl.value = "";
-    priceEl.value = "";
+    guardAdminAction(`Save Quick Shortcut "${cleanName}"`, () => {
+      const price = Number(priceEl.value) || 0;
+      recordAutoSafetySnapshot(`Before adding shortcut "${cleanName}"`, false);
+      upsertSinglePreset(kind, cleanName, price, scope);
+      nameEl.value = "";
+      priceEl.value = "";
+    });
   });
 
-  // Menu Manager & QR Standee Generator
+  // Menu Manager & QR Standee Generator (URL locked against stray edits by default)
   const qrUrlInput = document.getElementById("qrUrlInput");
+  const unlockQrUrlBtn = document.getElementById("unlockQrUrlEditBtn");
   const savedQrUrl = localStorage.getItem(STORAGE_KEYS.QR_URL);
   const defaultQrUrl = location.protocol.startsWith("http")
     ? new URL("menu.html", location.href).href
@@ -4920,6 +5111,24 @@
     ? savedQrUrl
     : defaultQrUrl;
   qrUrlInput.value = effectiveQrUrl;
+  qrUrlInput.readOnly = true;
+
+  if (unlockQrUrlBtn) {
+    unlockQrUrlBtn.addEventListener("click", () => {
+      if (qrUrlInput.readOnly) {
+        guardAdminAction("Edit Customer QR Standee URL", () => {
+          recordAutoSafetySnapshot("Before editing QR Standee URL", false);
+          qrUrlInput.readOnly = false;
+          unlockQrUrlBtn.textContent = "✓ Lock Link";
+          focusEditableInput(qrUrlInput, true);
+        });
+      } else {
+        qrUrlInput.readOnly = true;
+        unlockQrUrlBtn.textContent = "🔒 Edit Link";
+        renderQrPreview();
+      }
+    });
+  }
 
   function renderQrPreview() {
     const url = qrUrlInput.value.trim() || defaultQrUrl;
@@ -5036,14 +5245,16 @@
     tbody.querySelectorAll("button[data-edit]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const item = menuItems.find((x) => x.id === btn.dataset.edit);
-        if (item) openEditItemModal(item, false);
+        if (!item) return;
+        guardAdminAction(`Edit Menu Item "${item.name}"`, () => openEditItemModal(item, false));
       });
     });
 
     tbody.querySelectorAll("button[data-dup]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const item = menuItems.find((x) => x.id === btn.dataset.dup);
-        if (item) openEditItemModal(item, true);
+        if (!item) return;
+        guardAdminAction(`Duplicate Menu Item "${item.name}"`, () => openEditItemModal(item, true));
       });
     });
   }
@@ -5769,17 +5980,37 @@
       alert(`Can't delete "${cat.name}" — ${usedBy.length} menu item(s) still use it (e.g. ${usedBy[0].name}). Move or delete those items first.`);
       return;
     }
-    if (!confirm(`Delete the category "${cat.name}"?`)) return;
-    const isBuiltin = window.TAMBAYAN_BUILTIN_CATEGORIES.some((b) => b.id === cat.id);
-    let nextList = getCustomCategories().filter((c) => c.id !== cat.id);
-    if (isBuiltin) {
-      nextList.push({ id: cat.id, name: cat.name, deleted: true });
+
+    const performDeleteCat = () => {
+      recordAutoSafetySnapshot(`Before deleting category "${cat.name}"`, true);
+      const isBuiltin = window.TAMBAYAN_BUILTIN_CATEGORIES.some((b) => b.id === cat.id);
+      let nextList = getCustomCategories().filter((c) => c.id !== cat.id);
+      if (isBuiltin) {
+        nextList.push({ id: cat.id, name: cat.name, deleted: true });
+      }
+      catEditorMode = "closed";
+      saveCustomCategories(nextList);
+      const fallbackCat = window.TAMBAYAN_CATEGORIES.find((c) => c.id !== "all");
+      if (fallbackCat) sel.value = fallbackCat.id;
+      updateCategoryControls();
+    };
+
+    if (window.TambayanSafety) {
+      window.TambayanSafety.confirmProtectedAction({
+        tone: "danger",
+        title: `🗑 Delete Category "${cat.name}"?`,
+        summaryHtml: `Removes the category <strong>${escapeHtml(cat.name)}</strong> from the Register and Customer QR Menu.`,
+        willAutoSnapshot: true,
+        checkboxText: `Delete category "${cat.name}".`,
+        cooldownSec: 3,
+        requirePin: !isAdminUnlockedNow(),
+        verifyPinFn: requireVerifiedStaffPin,
+        confirmLabel: `🗑 Delete "${cat.name}"`,
+        onConfirm: performDeleteCat
+      });
+    } else if (confirm(`Delete the category "${cat.name}"?`)) {
+      performDeleteCat();
     }
-    catEditorMode = "closed";
-    saveCustomCategories(nextList);
-    const fallbackCat = window.TAMBAYAN_CATEGORIES.find((c) => c.id !== "all");
-    if (fallbackCat) sel.value = fallbackCat.id;
-    updateCategoryControls();
   });
 
   populateEditCategories();
@@ -5851,7 +6082,13 @@
     document.getElementById("editItemModal").classList.remove("open");
   }
 
-  document.getElementById("addNewItemBtn").addEventListener("click", () => openEditItemModal(null, false));
+  document.getElementById("addNewItemBtn").addEventListener("click", () => {
+    guardAdminAction("Add New Menu Item", () => openEditItemModal(null, false));
+  });
+  const jumpBackupsBtn = document.getElementById("jumpToBackupsFromMenuBtn");
+  if (jumpBackupsBtn) {
+    jumpBackupsBtn.addEventListener("click", () => openSettingsSection("backups"));
+  }
   document.getElementById("closeEditItemModal").addEventListener("click", closeEditItemModalFn);
   document.getElementById("cancelEditItemBtn").addEventListener("click", closeEditItemModalFn);
 
@@ -5905,82 +6142,154 @@
     }
 
     const applyToCat = document.getElementById("applyModsToCategoryChk").checked;
-    if (applyToCat) {
-      const catObj = window.TAMBAYAN_CATEGORIES.find((c) => c.id === category);
-      const othersCount = menuItems.filter((m) => m.category === category && m.id !== id).length;
-      if (othersCount > 0 && !confirm(`Also apply these ${normalizedGroups.length} option group(s) to all ${othersCount} other item(s) in "${catObj ? catObj.name : category}"?`)) {
-        return;
-      }
-    }
+    const catObj = window.TAMBAYAN_CATEGORIES.find((c) => c.id === category);
+    const othersCount = applyToCat ? menuItems.filter((m) => m.category === category && m.id !== id).length : 0;
 
-    if (id) {
-      const existing = menuItems.find((m) => m.id === id);
-      if (existing) {
-        existing.name = name;
-        existing.category = category;
-        existing.price = price;
-        existing.desc = desc;
-        existing.available = editItemAvailable;
+    const commitItemSave = () => {
+      const existingBefore = id ? menuItems.find((m) => m.id === id) : null;
+      const snapLabel = applyToCat && othersCount > 0
+        ? `Before applying options across "${catObj ? catObj.name : category}" (${othersCount + 1} items)`
+        : existingBefore
+        ? `Before editing item "${existingBefore.name}"`
+        : `Before adding new item "${name}"`;
+      recordAutoSafetySnapshot(snapLabel, applyToCat && othersCount > 0);
+
+      if (id) {
+        const existing = menuItems.find((m) => m.id === id);
+        if (existing) {
+          existing.name = name;
+          existing.category = category;
+          existing.price = price;
+          existing.desc = desc;
+          existing.available = editItemAvailable;
+          if (badge) {
+            existing.badge = badge;
+            existing.customBadge = true;
+          } else {
+            delete existing.badge;
+            delete existing.customBadge;
+          }
+          applyNormalizedGroupsToItem(existing, normalizedGroups);
+        }
+      } else {
+        const newItem = {
+          id: "custom_" + Date.now(),
+          category,
+          name,
+          price,
+          modifiers: [],
+          desc,
+          available: editItemAvailable
+        };
         if (badge) {
-          existing.badge = badge;
-          existing.customBadge = true;
-        } else {
-          delete existing.badge;
-          delete existing.customBadge;
+          newItem.badge = badge;
+          newItem.customBadge = true;
         }
-        applyNormalizedGroupsToItem(existing, normalizedGroups);
+        applyNormalizedGroupsToItem(newItem, normalizedGroups);
+        menuItems.unshift(newItem);
       }
-    } else {
-      const newItem = {
-        id: "custom_" + Date.now(),
-        category,
-        name,
-        price,
-        modifiers: [],
-        desc,
-        available: editItemAvailable
-      };
-      if (badge) {
-        newItem.badge = badge;
-        newItem.customBadge = true;
-      }
-      applyNormalizedGroupsToItem(newItem, normalizedGroups);
-      menuItems.unshift(newItem);
-    }
 
-    if (applyToCat) {
-      menuItems.forEach((m) => {
-        if (m.category === category) {
-          applyNormalizedGroupsToItem(m, normalizedGroups);
-        }
+      if (applyToCat) {
+        menuItems.forEach((m) => {
+          if (m.category === category) {
+            applyNormalizedGroupsToItem(m, normalizedGroups);
+          }
+        });
+      }
+
+      saveMenu(true);
+      closeEditItemModalFn();
+      renderMenuManager();
+      renderMenuGrid();
+    };
+
+    if (applyToCat && othersCount > 0 && window.TambayanSafety) {
+      window.TambayanSafety.confirmProtectedAction({
+        tone: "amber",
+        title: `⚡ Overwrite Options on ${othersCount} Other Items?`,
+        summaryHtml: `Applies these <strong>${normalizedGroups.length} option group(s)</strong> to all <strong>${othersCount} other item(s)</strong> inside <strong>${escapeHtml(catObj ? catObj.name : category)}</strong>.`,
+        willAutoSnapshot: true,
+        checkboxText: `Overwrite option groups across all items in "${catObj ? catObj.name : category}".`,
+        cooldownSec: 3,
+        requirePin: !isAdminUnlockedNow(),
+        verifyPinFn: requireVerifiedStaffPin,
+        confirmLabel: `⚡ Apply to All ${othersCount + 1} Items`,
+        onConfirm: commitItemSave
       });
+      return;
     }
 
-    saveMenu(true);
-    closeEditItemModalFn();
-    renderMenuManager();
-    renderMenuGrid();
+    commitItemSave();
   });
 
   document.getElementById("deleteItemBtn").addEventListener("click", () => {
     const id = document.getElementById("editItemId").value;
     const existing = menuItems.find((m) => m.id === id);
     if (!existing) return;
-    if (confirm(`Delete "${existing.name}" from the menu?`)) {
+
+    const performDeleteItem = () => {
+      recordAutoSafetySnapshot(`Before deleting menu item "${existing.name}"`, true);
       menuItems = menuItems.filter((m) => m.id !== id);
       saveMenu(true);
       document.getElementById("editItemModal").classList.remove("open");
       renderMenuManager();
       renderMenuGrid();
+    };
+
+    if (window.TambayanSafety) {
+      window.TambayanSafety.confirmProtectedAction({
+        tone: "danger",
+        title: `🗑 Delete "${existing.name}" from Menu?`,
+        summaryHtml: `Removes <strong>${escapeHtml(existing.name)}</strong> (${formatPHP(existing.price)}) from your live POS Register and Customer QR Menu.`,
+        willAutoSnapshot: true,
+        checkboxText: `I confirm I want to delete "${existing.name}" from the menu.`,
+        cooldownSec: 3,
+        requirePin: !isAdminUnlockedNow(),
+        verifyPinFn: requireVerifiedStaffPin,
+        confirmLabel: `🗑 Delete "${existing.name}"`,
+        onConfirm: performDeleteItem
+      });
+    } else if (confirm(`Delete "${existing.name}" from the menu?`)) {
+      performDeleteItem();
     }
   });
 
   document.getElementById("resetMenuBtn").addEventListener("click", () => {
-    if (confirm("Reset menu back to the original Tambayan Cafe printed menu items and prices?")) {
+    const defaultCount = Array.isArray(window.TAMBAYAN_DEFAULT_MENU) ? window.TAMBAYAN_DEFAULT_MENU.length : 0;
+    const currentCount = menuItems.length;
+
+    const performFactoryMenuReset = () => {
+      recordAutoSafetySnapshot(`Before Factory Reset Menu (${currentCount} items)`, true);
       menuItems = JSON.parse(JSON.stringify(window.TAMBAYAN_DEFAULT_MENU));
       saveMenu(true);
       renderMenuManager();
       renderMenuGrid();
+      renderSnapshotsTimeline();
+    };
+
+    if (window.TambayanSafety) {
+      window.TambayanSafety.confirmProtectedAction({
+        tone: "danger",
+        title: "⚠️ Factory Reset Entire Menu to Defaults?",
+        summaryHtml: `
+          <div>Currently active menu: <strong>${currentCount} items</strong> &rarr; Factory default menu: <strong>${defaultCount} items</strong>.</div>
+        `,
+        warningHtml: `
+          <div class="void-danger-headline">🚨 HIGH-IMPACT ACTION — OVERWRITES ALL MENU CUSTOMIZATIONS</div>
+          <div class="void-danger-copy">
+            This resets <strong>every custom item, price change, and custom flavor/modifier group</strong> back to the original printed baseline menu (and syncs live to customer QR phones).
+          </div>
+        `,
+        willAutoSnapshot: true,
+        requireWord: "RESET MENU",
+        checkboxText: "I understand this resets the entire live menu back to factory defaults (a rollback snapshot will be saved automatically first).",
+        cooldownSec: 5,
+        requirePin: true, // Always require fresh Staff PIN re-entry even if Admin Mode was unlocked!
+        verifyPinFn: requireVerifiedStaffPin,
+        confirmLabel: "⚠️ Permanently Reset Menu to Default",
+        cancelLabel: "Keep Current Menu Safe",
+        onConfirm: performFactoryMenuReset
+      });
     }
   });
 
@@ -6268,17 +6577,23 @@
     populatePrinterSettingsForm();
     updatePrinterConnectionUI();
 
-    // Topbar Printer Button -> jump straight to Printer Settings card in Menu & QR
+    // Topbar Printer Button -> jump straight to Settings -> Thermal Printer pane
     const topBtn = document.getElementById("topPrinterBtn");
     if (topBtn) {
       topBtn.addEventListener("click", () => {
-        switchToTab("menu-qr");
-        const card = document.getElementById("thermalPrinterCard");
-        if (card && typeof card.scrollIntoView === "function") {
-          card.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
+        openSettingsSection("printer");
       });
     }
+
+    // Settings -> QR & Sync Google Sheets shortcut buttons
+    const bindShortcutClick = (shortcutId, targetId) => {
+      const sBtn = document.getElementById(shortcutId);
+      const tBtn = document.getElementById(targetId);
+      if (sBtn && tBtn) sBtn.addEventListener("click", () => tBtn.click());
+    };
+    bindShortcutClick("settingsSyncNowShortcutBtn", "syncSheetsNowBtn");
+    bindShortcutClick("settingsConfigureSheetsShortcutBtn", "openSheetsSetupBtn");
+    bindShortcutClick("settingsOpenSheetShortcutBtn", "openGoogleSheetBtn");
 
     // Checkout Modal quick "Print on Confirm" pills (saves preference immediately!)
     document.querySelectorAll("#checkoutPrintPills .chk-print-pill").forEach((pill) => {
@@ -6355,26 +6670,56 @@
       syncCheckoutPrintPillsUI();
     };
 
-    ["printerAutoPrintSelect", "printerPaperWidthSelect", "printerFeedLinesSelect", "printerKitchenLargeChk"].forEach((id) => {
+    const autoSelEl = document.getElementById("printerAutoPrintSelect");
+    if (autoSelEl) {
+      autoSelEl.addEventListener("change", () => {
+        Printer.saveConfig({ autoPrintMode: autoSelEl.value || "off" });
+        syncCheckoutPrintPillsUI();
+      });
+    }
+
+    ["printerPaperWidthSelect", "printerFeedLinesSelect", "printerKitchenLargeChk"].forEach((id) => {
       const el = document.getElementById(id);
-      if (el) el.addEventListener("change", savePrinterCfgFromDom);
+      if (!el) return;
+      el.addEventListener("change", () => {
+        if (isAdminUnlockedNow()) {
+          savePrinterCfgFromDom();
+          return;
+        }
+        const nextWidth = document.getElementById("printerPaperWidthSelect").value === "80" ? "80" : "58";
+        const nextFeed = Number(document.getElementById("printerFeedLinesSelect").value) || 4;
+        const nextLarge = document.getElementById("printerKitchenLargeChk").checked;
+        populatePrinterSettingsForm(); // Revert UI until PIN is verified
+        guardAdminAction("Change Thermal Printer Paper & Feed Layout", () => {
+          recordAutoSafetySnapshot("Before changing printer paper/feed layout", false);
+          Printer.saveConfig({
+            paperWidth: nextWidth,
+            feedLines: nextFeed,
+            kitchenLargeItems: nextLarge
+          });
+          populatePrinterSettingsForm();
+        });
+      });
     });
 
     const saveCfgBtn = document.getElementById("savePrinterSettingsBtn");
     if (saveCfgBtn) {
       saveCfgBtn.addEventListener("click", () => {
-        savePrinterCfgFromDom();
-        saveCfgBtn.textContent = "✓ Printer Settings Saved!";
-        setTimeout(() => {
-          saveCfgBtn.textContent = "💾 Save Printer Settings";
-        }, 1800);
+        guardAdminAction("Save Receipt Header & Footer Settings", () => {
+          recordAutoSafetySnapshot("Before updating Thermal Printer receipt settings", false);
+          savePrinterCfgFromDom();
+          saveCfgBtn.textContent = "✓ Printer Settings Saved!";
+          setTimeout(() => {
+            saveCfgBtn.textContent = "💾 Save Printer Settings";
+          }, 1800);
+        });
       });
     }
 
     const testBtn = document.getElementById("testThermalPrintBtn");
     if (testBtn) {
       testBtn.addEventListener("click", () => {
-        savePrinterCfgFromDom();
+        if (isAdminUnlockedNow()) savePrinterCfgFromDom();
         const sampleOrd = Printer.buildSampleTestOrder();
         openThermalPrintModal(sampleOrd, "both");
       });
@@ -6439,12 +6784,408 @@
 
     document.getElementById("tpOpenSettingsLinkBtn").addEventListener("click", () => {
       closeThermalPrintModalFn();
-      switchToTab("menu-qr");
-      const card = document.getElementById("thermalPrinterCard");
-      if (card && typeof card.scrollIntoView === "function") {
-        card.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
+      openSettingsSection("printer");
     });
+  }
+
+  // =========================================================================
+  // STUPID-PROOF ADMIN GUARD & SAVED STATE SNAPSHOTS / ROLLBACK CONTROLLER
+  // =========================================================================
+  const Safety = window.TambayanSafety || null;
+
+  function isAdminUnlockedNow() {
+    return Boolean(Safety && Safety.isAdminUnlocked());
+  }
+
+  function guardAdminAction(actionLabel, callback) {
+    if (!Safety) {
+      if (typeof callback === "function") callback();
+      return;
+    }
+    Safety.requireAdminUnlock(requireVerifiedStaffPin, actionLabel, callback);
+  }
+
+  function captureFullPosState() {
+    return {
+      menuItems: JSON.parse(JSON.stringify(menuItems)),
+      storeConfig: JSON.parse(JSON.stringify(storeConfig)),
+      qrUrl: (document.getElementById("qrUrlInput") && document.getElementById("qrUrlInput").value.trim()) || localStorage.getItem(STORAGE_KEYS.QR_URL) || "",
+      printerConfig: Printer ? Printer.getConfig() : {},
+      sheetsConfig: JSON.parse(JSON.stringify(sheetsConfig))
+    };
+  }
+
+  function recordAutoSafetySnapshot(label, showUndoBanner) {
+    if (!Safety) return null;
+    const snap = Safety.createSnapshot({
+      kind: "auto",
+      pinned: false,
+      label,
+      state: captureFullPosState()
+    });
+    if (showUndoBanner && snap) {
+      const bar = document.getElementById("recentSafetySnapshotBar");
+      const titleEl = document.getElementById("recentSnapshotBarTitle");
+      if (bar && titleEl) {
+        titleEl.textContent = `🛡️ Safety state auto-saved (${label})`;
+        bar.style.display = "flex";
+      }
+    }
+    if (activeSettingsSection === "backups" && document.getElementById("tab-menu-qr").classList.contains("active")) {
+      renderSnapshotsTimeline();
+    }
+    return snap;
+  }
+
+  async function applyRestoredPosState(targetState) {
+    if (!targetState || !Array.isArray(targetState.menuItems)) return;
+
+    // 1. Restore Menu Items
+    menuItems = JSON.parse(JSON.stringify(targetState.menuItems));
+    saveMenu(true);
+
+    // 2. Restore Store Config (custom categories, saved add-ons, saved templates, QR open, mandatory customer name, PIN flag)
+    if (targetState.storeConfig && typeof targetState.storeConfig === "object") {
+      storeConfig = Object.assign({}, loadLocalStoreConfig(), JSON.parse(JSON.stringify(targetState.storeConfig)));
+      saveLocalStoreConfig();
+      if (Cloud.isConfigured && staffUser && Cloud.updateStoreConfig) {
+        const cloudPatch = Object.assign({}, storeConfig);
+        delete cloudPatch.bestSellers;
+        Cloud.updateStoreConfig(cloudPatch).catch(() => {});
+      }
+    }
+
+    // 3. Restore QR Standee URL
+    if (targetState.qrUrl) {
+      const qInp = document.getElementById("qrUrlInput");
+      if (qInp) {
+        qInp.value = targetState.qrUrl;
+        qInp.readOnly = true;
+      }
+      const qBtn = document.getElementById("unlockQrUrlEditBtn");
+      if (qBtn) qBtn.textContent = "🔒 Edit Link";
+      localStorage.setItem(STORAGE_KEYS.QR_URL, targetState.qrUrl);
+    }
+
+    // 4. Restore Printer Config
+    if (Printer && targetState.printerConfig && typeof targetState.printerConfig === "object") {
+      Printer.saveConfig(targetState.printerConfig);
+      populatePrinterSettingsForm();
+    }
+
+    // 5. Restore Google Sheets Config (only if snapshot had non-empty URLs so an early empty snapshot never wipes a working webhook unless explicitly empty)
+    if (targetState.sheetsConfig && (targetState.sheetsConfig.webhookUrl || targetState.sheetsConfig.sheetUrl)) {
+      sheetsConfig = Object.assign({}, sheetsConfig, targetState.sheetsConfig);
+      saveLocalSheetsConfig();
+      updateSheetsSyncUI();
+    }
+
+    // 6. Refresh every UI surface
+    refreshCategoriesEverywhere();
+    refreshBestSellersAndSync(true);
+    renderMenuGrid();
+    renderMenuManager();
+    renderSavedPresetsManager();
+    renderQrTogglePill();
+    renderQrPreview();
+    populateQrSettingsForm();
+    renderSnapshotsTimeline();
+  }
+
+  function formatAdminCountdown(remSec) {
+    const m = Math.floor(remSec / 60);
+    const s = String(remSec % 60).padStart(2, "0");
+    return `${m}:${s}`;
+  }
+
+  function updateAdminGuardBannerUI() {
+    const banner = document.getElementById("adminGuardBanner");
+    const icon = document.getElementById("adminGuardIcon");
+    const title = document.getElementById("adminGuardTitle");
+    const sub = document.getElementById("adminGuardSub");
+    const btn = document.getElementById("toggleAdminGuardBtn");
+    if (!banner || !Safety) return;
+
+    const unlocked = Safety.isAdminUnlocked();
+    const remSec = Safety.getAdminRemainingSeconds();
+    banner.classList.toggle("is-unlocked", unlocked);
+
+    if (unlocked) {
+      icon.textContent = "🔓";
+      title.textContent = `Admin Edit Mode Unlocked • Auto-locks in ${formatAdminCountdown(remSec)}`;
+      sub.textContent = "Structural menu, category, QR & sync edits are enabled. Every major change still auto-saves a rollback state.";
+      btn.textContent = "🔒 Lock Admin Now";
+    } else {
+      icon.textContent = "🛡️";
+      title.textContent = "Safe Shift Mode Active — Core Settings Protected";
+      sub.textContent = "Sold-Out toggles & Printer Connect work normally. Menu prices, deletions, QR & sync settings require Admin PIN.";
+      btn.textContent = "🔑 Unlock Admin Edits";
+    }
+
+    // If Admin Mode expired while QR URL input was unlocked, re-lock it automatically
+    if (!unlocked && qrUrlInput && !qrUrlInput.readOnly) {
+      qrUrlInput.readOnly = true;
+      if (unlockQrUrlBtn) unlockQrUrlBtn.textContent = "🔒 Edit Link";
+    }
+  }
+
+  function renderSnapshotsTimeline() {
+    const container = document.getElementById("snapshotsTimelineList");
+    if (!container || !Safety) return;
+
+    const list = Safety.listSnapshots();
+    if (list.length === 0) {
+      container.innerHTML = `<div style="text-align:center;padding:24px;color:var(--text-muted);background:var(--cream-elevated);border:1.5px dashed var(--border);border-radius:12px;font-size:13.5px;">
+        No saved state checkpoints yet — tap <strong>📸 Save Current State</strong> above to create your first restore point.
+      </div>`;
+      return;
+    }
+
+    const currentState = captureFullPosState();
+    container.innerHTML = list.map((snap) => {
+      const dt = new Date(snap.createdAt);
+      const timeStr = isNaN(dt.getTime())
+        ? ""
+        : dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) +
+          " • " +
+          dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const sum = snap.summary || Safety.summarizeState(snap.state);
+      const diffInfo = Safety.computeDiffAgainstCurrent(snap.state, currentState);
+
+      const kindPill = snap.kind === "manual"
+        ? `<span class="snapshot-kind-pill manual">${snap.pinned ? "📌 Pinned Checkpoint" : "📸 Manual State"}</span>`
+        : `<span class="snapshot-kind-pill auto">${snap.pinned ? "📌 Pinned Auto-Save" : "🛡️ Auto-Saved"}</span>`;
+
+      const diffBadge = diffInfo.identical
+        ? `<span class="snapshot-diff-tag matches">✓ Matches current active state</span>`
+        : `<span class="snapshot-diff-tag differs">⚡ ${escapeHtml(diffInfo.diffs.join(" • "))}</span>`;
+
+      return `
+        <div class="snapshot-card ${snap.pinned ? "is-pinned" : ""}">
+          <div class="snapshot-card-main">
+            <div class="snapshot-title-row">
+              ${kindPill}
+              <strong style="font-size:14.5px;color:var(--espresso);">${escapeHtml(snap.label)}</strong>
+            </div>
+            <div class="snapshot-meta-pills">
+              <span>🕒 ${escapeHtml(timeStr)}</span>
+              <span>•</span>
+              <span><strong>${sum.itemCount}</strong> items (${sum.availableCount} avail${sum.soldOutCount > 0 ? `, ${sum.soldOutCount} sold out` : ""})</span>
+              <span>•</span>
+              <span><strong>${sum.presetCount}</strong> quick add-ons</span>
+              ${sum.customCategoryCount > 0 ? `<span>• <strong>+${sum.customCategoryCount}</strong> custom cat</span>` : ""}
+            </div>
+            <div>${diffBadge}</div>
+          </div>
+          <div class="snapshot-actions">
+            <button type="button" class="btn-secondary" style="min-height:36px;padding:6px 10px;font-size:12px;" data-pinsnap="${escapeHtml(snap.id)}" title="${snap.pinned ? "Unpin checkpoint" : "Pin checkpoint so it never auto-rotates out"}">
+              ${snap.pinned ? "📌 Pinned" : "📍 Pin"}
+            </button>
+            <button type="button" class="btn-primary" style="flex:0 0 auto;min-height:36px;padding:6px 13px;font-size:12.5px;" data-restoresnap="${escapeHtml(snap.id)}" ${diffInfo.identical ? "disabled title=\"Already matches current state\"" : ""}>
+              ↩ Roll Back
+            </button>
+            ${!snap.pinned ? `<button type="button" class="btn-secondary" style="min-height:36px;width:36px;padding:0;color:var(--red);border-color:#f2c6c2;font-size:13px;" data-delsnap="${escapeHtml(snap.id)}" title="Delete snapshot">🗑</button>` : ""}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    container.querySelectorAll("button[data-pinsnap]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        Safety.togglePinSnapshot(btn.dataset.pinsnap);
+        renderSnapshotsTimeline();
+      });
+    });
+
+    container.querySelectorAll("button[data-delsnap]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const snap = Safety.getSnapshotById(btn.dataset.delsnap);
+        if (!snap) return;
+        guardAdminAction(`Delete Saved State "${snap.label}"`, () => {
+          Safety.deleteSnapshot(snap.id);
+          renderSnapshotsTimeline();
+        });
+      });
+    });
+
+    container.querySelectorAll("button[data-restoresnap]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const snap = Safety.getSnapshotById(btn.dataset.restoresnap);
+        if (!snap || !snap.state) return;
+        const diff = Safety.computeDiffAgainstCurrent(snap.state, captureFullPosState());
+        const dtStr = new Date(snap.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+        Safety.confirmProtectedAction({
+          tone: "amber",
+          title: `↩ Roll Back POS State?`,
+          summaryHtml: `
+            <div>Restoring checkpoint: <strong>${escapeHtml(snap.label)}</strong> <span style="color:var(--text-muted);">(${escapeHtml(dtStr)})</span></div>
+            <div style="font-size:12.5px;color:#92400e;margin-top:5px;">Changes to apply: <strong>${escapeHtml(diff.diffs.join(" • ") || "Full state restore")}</strong></div>
+            <div style="font-size:12px;color:var(--green);font-weight:700;margin-top:5px;">✓ Sales transactions &amp; daily revenue history are NEVER erased by a state rollback.</div>
+          `,
+          willAutoSnapshot: true,
+          checkboxText: `Roll back menu & settings to "${snap.label}" (current state will be auto-saved first).`,
+          cooldownSec: 3,
+          requirePin: true, // Always require Staff PIN for state rollbacks
+          verifyPinFn: requireVerifiedStaffPin,
+          confirmLabel: "↩ Confirm Rollback",
+          onConfirm: async () => {
+            Safety.createSnapshot({
+              kind: "auto",
+              pinned: false,
+              label: `Before rolling back to "${snap.label}"`,
+              state: captureFullPosState()
+            });
+            await applyRestoredPosState(snap.state);
+          }
+        });
+      });
+    });
+  }
+
+  function createManualCheckpointFromInput(customDefaultLabel) {
+    if (!Safety) return;
+    const inp = document.getElementById("newSnapshotLabelInput");
+    const pinChk = document.getElementById("newSnapshotPinChk");
+    const typed = inp ? inp.value.trim() : "";
+    const timeBadge = new Date().toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const label = typed || customDefaultLabel || `Manual Checkpoint (${timeBadge})`;
+    const pinned = pinChk ? pinChk.checked : true;
+
+    Safety.createSnapshot({
+      kind: "manual",
+      pinned,
+      label,
+      state: captureFullPosState()
+    });
+    if (inp) inp.value = "";
+    renderSnapshotsTimeline();
+  }
+
+  function initSafetyAndSnapshotsUI() {
+    if (!Safety) return;
+    Safety.ensureBaselineSnapshot(captureFullPosState());
+    Safety.onAdminStateChange(() => updateAdminGuardBannerUI());
+    updateAdminGuardBannerUI();
+    renderSnapshotsTimeline();
+
+    const toggleGuardBtn = document.getElementById("toggleAdminGuardBtn");
+    if (toggleGuardBtn) {
+      toggleGuardBtn.addEventListener("click", () => {
+        if (Safety.isAdminUnlocked()) {
+          Safety.lockAdminSession();
+        } else {
+          Safety.requireAdminUnlock(requireVerifiedStaffPin, "Admin Edit Mode (10 Minutes)", () => {
+            updateAdminGuardBannerUI();
+          });
+        }
+      });
+    }
+
+    const topQuickSnapBtn = document.getElementById("quickSaveStateTopBtn");
+    if (topQuickSnapBtn) {
+      topQuickSnapBtn.addEventListener("click", () => {
+        createManualCheckpointFromInput("");
+        const orig = topQuickSnapBtn.textContent;
+        topQuickSnapBtn.textContent = "✓ State Saved!";
+        setTimeout(() => {
+          topQuickSnapBtn.textContent = orig;
+        }, 1800);
+        if (activeSettingsSection !== "backups") {
+          openSettingsSection("backups");
+        }
+      });
+    }
+
+    const createSnapBtn = document.getElementById("createManualSnapshotBtn");
+    if (createSnapBtn) {
+      createSnapBtn.addEventListener("click", () => {
+        createManualCheckpointFromInput("");
+        const orig = createSnapBtn.textContent;
+        createSnapBtn.textContent = "✓ Checkpoint Saved!";
+        setTimeout(() => {
+          createSnapBtn.textContent = orig;
+        }, 1800);
+      });
+    }
+
+    const snapInp = document.getElementById("newSnapshotLabelInput");
+    if (snapInp) {
+      snapInp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          if (createSnapBtn) createSnapBtn.click();
+        }
+      });
+    }
+
+    const viewRecentBtn = document.getElementById("viewRecentSnapshotsBtn");
+    if (viewRecentBtn) {
+      viewRecentBtn.addEventListener("click", () => {
+        document.getElementById("recentSafetySnapshotBar").style.display = "none";
+        openSettingsSection("backups");
+      });
+    }
+    const dismissRecentBtn = document.getElementById("dismissRecentSnapshotBarBtn");
+    if (dismissRecentBtn) {
+      dismissRecentBtn.addEventListener("click", () => {
+        document.getElementById("recentSafetySnapshotBar").style.display = "none";
+      });
+    }
+
+    const exportBackupBtn = document.getElementById("exportStateBackupBtn");
+    if (exportBackupBtn) {
+      exportBackupBtn.addEventListener("click", () => {
+        Safety.exportFullBackupJson(captureFullPosState());
+      });
+    }
+
+    const importBackupBtn = document.getElementById("importStateBackupBtn");
+    const importBackupFileInp = document.getElementById("importStateBackupFileInput");
+    if (importBackupBtn && importBackupFileInp) {
+      importBackupBtn.addEventListener("click", () => {
+        guardAdminAction("Restore Full Backup File (.json)", () => {
+          importBackupFileInp.value = "";
+          importBackupFileInp.click();
+        });
+      });
+
+      importBackupFileInp.addEventListener("change", async (ev) => {
+        const file = ev.target.files && ev.target.files[0];
+        if (!file) return;
+        try {
+          const raw = await file.text();
+          const parsed = Safety.parseFullBackupJson(raw);
+          const diff = Safety.computeDiffAgainstCurrent(parsed.state, captureFullPosState());
+
+          Safety.confirmProtectedAction({
+            tone: "danger",
+            title: "📥 Restore POS State from Backup File?",
+            summaryHtml: `
+              <div>Backup file: <strong>${escapeHtml(file.name)}</strong> (${parsed.summary.itemCount} items, ${parsed.summary.presetCount} quick add-ons)</div>
+              <div style="font-size:12.5px;color:#92400e;margin-top:5px;">Differences: <strong>${escapeHtml(diff.diffs.join(" • ") || "Matches current state")}</strong></div>
+            `,
+            willAutoSnapshot: true,
+            checkboxText: `Restore menu & settings from "${file.name}" (current state will be auto-saved first).`,
+            cooldownSec: 4,
+            requirePin: true,
+            verifyPinFn: requireVerifiedStaffPin,
+            confirmLabel: "📥 Restore Backup State",
+            onConfirm: async () => {
+              Safety.createSnapshot({
+                kind: "auto",
+                pinned: false,
+                label: `Before restoring file "${file.name}"`,
+                state: captureFullPosState()
+              });
+              await applyRestoredPosState(parsed.state);
+            }
+          });
+        } catch (err) {
+          alert("Backup file error: " + (err && err.message ? err.message : String(err)));
+        }
+      });
+    }
   }
 
   syncViewportAndScreenLift();
@@ -6458,6 +7199,7 @@
   renderSavedPresetsManager();
   updateSheetsSyncUI();
   initThermalPrinterUI();
+  initSafetyAndSnapshotsUI();
   initCloudIntegration();
   scheduleSheetsSync(false);
   if (sheetsConfig.webhookUrl && navigator.onLine) {

@@ -12,73 +12,90 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=40" />
+  <link rel="stylesheet" href="styles.css?v=42" />
 </head>
 <body>
   <!-- STAFF PIN LOCK OVERLAY (Active when Firebase is configured & device is not unlocked) -->
   <div class="lock-overlay" id="staffLockOverlay" style="display:none;">
     <div class="lock-card">
-      <div class="brand-logo" style="width:52px;height:52px;font-size:26px;margin:0 auto 10px;">☕</div>
-      <h2 style="margin:0 0 4px;color:var(--espresso);">Tambayan Cafe POS</h2>
-      <div style="font-size:13px;color:var(--text-muted);margin-bottom:16px;">
-        Staff Access Only — Enter your Staff PIN to unlock this tablet.
+      <div class="lock-logo-ring">
+        <div class="brand-logo" style="width:56px;height:56px;font-size:27px;">☕</div>
+      </div>
+      <div class="lock-eyebrow">COUNTER &amp; KITCHEN SYSTEM</div>
+      <h2 style="margin:2px 0 6px;color:var(--espresso);font-size:22px;letter-spacing:-0.3px;">Tambayan Cafe POS</h2>
+      <div style="font-size:13px;color:var(--text-muted);margin-bottom:18px;line-height:1.45;">
+        Staff Access Only — Enter your Staff PIN to unlock live orders &amp; register.
       </div>
       <form id="staffLoginForm" style="display:flex;flex-direction:column;gap:10px;">
         <div style="position:relative;display:flex;align-items:center;">
-          <input type="password" id="staffPinInput" class="customer-input" placeholder="Staff PIN (e.g. 6 digits)" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;text-align:center;font-size:18px;letter-spacing:3px;padding-right:44px;" required />
+          <input type="password" id="staffPinInput" class="customer-input" placeholder="Enter Staff PIN" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%;text-align:center;font-size:18px;letter-spacing:3px;padding-right:44px;" required />
           <button type="button" id="toggleStaffPinVisBtn" data-togglepin="staffPinInput" title="Show or hide typed PIN" style="position:absolute;right:8px;border:none;background:transparent;font-size:17px;cursor:pointer;padding:6px;opacity:0.72;">👁</button>
         </div>
         <div id="staffLoginError" style="display:none;color:var(--red);font-size:12.5px;font-weight:700;line-height:1.4;"></div>
         <button type="submit" class="btn-primary" id="staffUnlockBtn">🔓 Unlock POS</button>
       </form>
-      <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--text-muted);">
+      <div style="margin-top:20px;padding-top:14px;border-top:1px solid var(--border);font-size:13px;color:var(--text-muted);">
         Customer looking for our menu?<br />
         <a href="menu.html" style="color:var(--caramel-dark);font-weight:800;text-decoration:none;display:inline-block;margin-top:4px;">📖 Open Digital Menu &rarr;</a>
-        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.40</button></div>
+        <div style="margin-top:10px;"><button type="button" class="version-tag on-light" data-app-version title="Build version — tap to check for updates">v1.42</button></div>
       </div>
     </div>
   </div>
 
   <div class="pos-shell">
-    <!-- Top Bar -->
+    <!-- Top Navigation Bar -->
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo">☕</div>
-        <div>
+        <div class="brand-text">
           <div class="brand-title">TAMBAYAN CAFE</div>
-          <div class="brand-sub"><span id="clockDisplay">Tablet POS</span><button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.40</button></div>
+          <div class="brand-sub">
+            <span id="clockDisplay">Tablet POS</span>
+            <span class="brand-dot">•</span>
+            <button type="button" class="version-tag" data-app-version title="Build version — tap to check for updates">v1.42</button>
+          </div>
         </div>
       </div>
 
-      <nav class="nav-tabs">
-        <button class="nav-tab active" data-tab="register">🧾 Register</button>
-        <button class="nav-tab" data-tab="orders">
-          🔔 Orders <span class="badge-count" id="activeOrderBadge">0</span>
+      <nav class="nav-tabs" aria-label="Main POS Views">
+        <button class="nav-tab active" data-tab="register">
+          <span class="nav-tab-icon">🧾</span>
+          <span>Register</span>
         </button>
-        <button class="nav-tab" data-tab="sales">📊 Sales</button>
-        <button class="nav-tab" data-tab="menu-qr">📱 Menu &amp; QR</button>
+        <button class="nav-tab" data-tab="orders">
+          <span class="nav-tab-icon">🔔</span>
+          <span>Orders</span>
+          <span class="badge-count" id="activeOrderBadge">0</span>
+        </button>
+        <button class="nav-tab" data-tab="sales">
+          <span class="nav-tab-icon">📊</span>
+          <span>Sales</span>
+        </button>
+        <button class="nav-tab" data-tab="menu-qr">
+          <span class="nav-tab-icon">⚙️</span>
+          <span>Settings</span>
+        </button>
       </nav>
 
-      <div style="display:flex;align-items:center;gap:8px;">
+      <div class="topbar-utilities">
         <button class="qr-toggle-pill" id="qrLiveToggleBtn" style="display:none;" title="Open or pause customer phone self-ordering">
           📲 QR: OPEN
         </button>
-        <div class="status-pill" title="All orders save onto this tablet first, so slow or disconnected Wi-Fi never loses sales.">
-          <span class="status-dot" id="netDot"></span>
-          <span id="netText">Offline-Ready</span>
-        </div>
         <button class="lock-btn printer-top-btn" id="topPrinterBtn" title="58mm Thermal Printer Setup &amp; Test Print (ATP RP21)">
           <span class="printer-top-dot" id="topPrinterDot"></span>
           <span>🖨️</span>
           <span id="topPrinterLabel">Printer</span>
         </button>
-        <button class="lock-btn" id="cycleScreenLiftBtn" title="Adjust bottom screen margin if tablet navigation bar covers bottom buttons" style="width:auto;padding:0 9px;font-size:12px;font-weight:800;gap:4px;">↕️ <span id="topLiftLabel">Fit</span></button>
+        <div class="status-pill" title="All orders save onto this tablet first, so slow or disconnected Wi-Fi never loses sales.">
+          <span class="status-dot" id="netDot"></span>
+          <span id="netText">Offline-Ready</span>
+        </div>
         <button class="lock-btn" id="lockPosBtn" style="display:none;" title="Lock POS screen">🔒</button>
       </div>
     </header>
 
-    <!-- GLOBAL STAFF PIN LOCKED / QR DISCONNECTED WARNING BANNER (Prevents running a shift without Cloud/QR active) -->
-    <div class="incoming-qr-banner" id="staffSyncWarningBanner" style="display:none;background:linear-gradient(90deg,#92400e 0%,#b45309 100%);">
+    <!-- GLOBAL STAFF PIN LOCKED / QR DISCONNECTED WARNING BANNER -->
+    <div class="incoming-qr-banner warning-tone" id="staffSyncWarningBanner" style="display:none;">
       <div style="display:flex;align-items:center;gap:10px;">
         <span style="font-size:19px;">🔒</span>
         <div>
@@ -89,7 +106,7 @@
       <button class="incoming-banner-btn" id="unlockFromBannerBtn">🔓 Unlock Now &rarr;</button>
     </div>
 
-    <!-- GLOBAL INCOMING QR ORDER ALERT BANNER (Shows across any tab when a phone order arrives) -->
+    <!-- GLOBAL INCOMING QR ORDER ALERT BANNER -->
     <div class="incoming-qr-banner" id="incomingQrBanner" style="display:none;">
       <div style="display:flex;align-items:center;gap:10px;">
         <span style="font-size:20px;">📲</span>
@@ -98,15 +115,18 @@
           <span style="font-size:12.5px;opacity:0.92;margin-left:6px;" id="incomingBannerSub">Collect Cash or GCash at the counter before prepping.</span>
         </div>
       </div>
-      <button class="incoming-banner-btn" id="viewIncomingBtn">Review Now &rarr;</button>
+      <button class="incoming-banner-btn" id="viewIncomingBtn">Review Order &rarr;</button>
     </div>
 
     <!-- TAB 1: REGISTER -->
     <section class="view-panel active" id="tab-register">
       <div class="register-main">
-        <div class="search-filter-row">
+        <div class="register-toolbar">
           <div class="search-box">
-            <input type="text" id="searchInput" placeholder="Search menu (e.g. Spanish Latte, Wings, Sisig, Matcha...)" autocomplete="off" />
+            <span class="search-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            </span>
+            <input type="text" id="searchInput" placeholder="Search menu (Spanish Latte, Wings, Sisig, Matcha...)" autocomplete="off" />
             <button class="search-clear" id="clearSearchBtn" style="display:none;" aria-label="Clear search"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
           </div>
         </div>
@@ -128,19 +148,26 @@
       <aside class="ticket-sidebar">
         <!-- Banner shown when cashier edits any order (Incoming QR or Active/Completed order) -->
         <div class="editing-qr-strip" id="editingQrStrip" style="display:none;">
-          <div>
+          <div style="min-width:0;">
             <strong id="editingStripTitle">📲 Reviewing Order</strong>
-            <div style="font-size:11.5px;" id="editingQrLabel">Adjust items/discount or tap Save</div>
+            <div style="font-size:11.5px;margin-top:1px;" id="editingQrLabel">Adjust items/discount or tap Save</div>
           </div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <button type="button" class="cancel-qr-edit-btn" id="removeEditingOrderBtn" style="background:#fdecea;color:var(--red);border:1px solid #f1c2be;" title="Remove / cancel this order and notify customer's phone">🗑 Remove</button>
+          <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+            <button type="button" class="cancel-qr-edit-btn danger" id="removeEditingOrderBtn" title="Remove / cancel this order and notify customer's phone">🗑 Remove</button>
             <button type="button" class="cancel-qr-edit-btn" id="cancelQrEditBtn">Close</button>
           </div>
         </div>
 
         <div class="ticket-header">
+          <div class="ticket-eyebrow-row">
+            <span class="ticket-eyebrow">CURRENT TICKET</span>
+            <span class="ticket-item-pill"><span id="ticketTopCountBadge">0</span> items</span>
+          </div>
           <div class="customer-row">
-            <input type="text" id="customerNameInput" class="customer-input" placeholder="Customer Name (e.g. Juan)" autocomplete="off" />
+            <div class="customer-input-wrap">
+              <span class="customer-input-icon" aria-hidden="true">👤</span>
+              <input type="text" id="customerNameInput" class="customer-input with-leading-icon" placeholder="Customer Name (e.g. Juan)" autocomplete="off" />
+            </div>
           </div>
           <div class="order-type-toggle">
             <button class="type-btn active" data-ordertype="Dine-In">🍽️ Dine-In</button>
@@ -149,11 +176,15 @@
         </div>
 
         <div class="cart-list" id="cartList">
-          <div class="cart-empty">Tap any item on the left to build an order.</div>
+          <div class="cart-empty">
+            <div class="cart-empty-icon">☕</div>
+            <div class="cart-empty-title">No items in ticket yet</div>
+            <div class="cart-empty-sub">Tap any drink or meal on the left to build an order.</div>
+          </div>
         </div>
 
         <div class="ticket-footer">
-          <div class="discount-row" id="registerTakeoutBoxRow" style="display:none;background:var(--cream);padding:6px 10px;border-radius:9px;border:1px solid var(--border);">
+          <div class="discount-row takeout-box-bar" id="registerTakeoutBoxRow" style="display:none;">
             <span style="font-weight:700;color:var(--espresso);">📦 Takeout Boxes (₱10):</span>
             <div class="qty-group">
               <button type="button" class="qty-btn" id="regBoxMinus" style="width:30px;height:30px;font-size:15px;">-</button>
@@ -163,7 +194,7 @@
           </div>
 
           <div class="discount-row">
-            <span>Discount:</span>
+            <span class="discount-label">🏷️ Discount</span>
             <select id="discountSelect">
               <option value="none">None</option>
               <option value="sc_pwd">Senior / PWD (20%)</option>
@@ -172,7 +203,7 @@
             </select>
           </div>
           <div id="customDiscountRow" style="display:none;">
-            <input type="number" id="customDiscountInput" class="customer-input" placeholder="Discount amount in ₱" min="0" step="1" style="padding:7px 10px;font-size:13px;" />
+            <input type="number" id="customDiscountInput" class="customer-input" placeholder="Discount amount in ₱" min="0" step="1" style="padding:7px 10px;font-size:13px;width:100%;" />
           </div>
 
           <div class="totals-block">
@@ -196,7 +227,7 @@
 
           <div class="footer-actions">
             <button class="btn-secondary" id="clearCartBtn">Clear</button>
-            <button class="btn-primary" id="chargeBtn" disabled>Charge ₱0</button>
+            <button class="btn-primary btn-charge" id="chargeBtn" disabled>Charge ₱0</button>
           </div>
         </div>
       </aside>
@@ -206,26 +237,29 @@
     <section class="view-panel" id="tab-orders">
       <div class="page-scroll">
         <!-- INCOMING QR ORDERS WAITING FOR VERIFICATION -->
-        <div id="incomingQrSection" style="display:none;margin-bottom:24px;">
-          <div class="section-header" style="margin-bottom:10px;">
+        <div class="incoming-inbox-panel" id="incomingQrSection" style="display:none;">
+          <div class="section-header" style="margin-bottom:12px;">
             <div>
-              <h2 style="color:var(--amber);">📲 Incoming Phone QR Orders (<span id="incomingCountLabel">0</span>)</h2>
-              <div style="font-size:13px;color:var(--text-muted);">All QR orders pay at the counter (Cash, GCash, Maya, or Card) before starting kitchen prep.</div>
+              <div class="section-eyebrow amber">COUNTER VERIFICATION REQUIRED</div>
+              <h2 style="color:#92400e;margin:2px 0 3px;">📲 Incoming Phone QR Orders (<span id="incomingCountLabel">0</span>)</h2>
+              <div style="font-size:13px;color:#78350f;">Collect Cash, GCash, Maya, or Card at the counter to send into kitchen prep.</div>
             </div>
           </div>
           <div class="orders-grid" id="incomingOrdersGrid"></div>
         </div>
 
-        <div class="section-header">
+        <div class="page-hero-bar">
           <div>
-            <h2>Active Prep &amp; Ready Queue</h2>
-            <div style="font-size:13px;color:var(--text-muted);">Tracked by customer name. Tap <strong>✓ Served &amp; Done</strong> to clear finished tickets from this screen (keeps 100% of sales).</div>
+            <div class="section-eyebrow">LIVE FULFILLMENT QUEUE</div>
+            <h2 style="margin:2px 0 3px;">Active Prep &amp; Ready Orders</h2>
+            <div style="font-size:13px;color:var(--text-muted);">Tap items to check off as served, print a 58mm slip, or tap <strong>✓ Served &amp; Done</strong> when complete.</div>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn-secondary" id="completeAllActiveOrdersBtn" style="display:none;color:var(--green);border-color:#a7d7b8;background:#f2fbf5;font-weight:800;" title="Mark all active orders as Served/Completed to clear the screen while keeping 100% of sales">✅ Mark All Active Served</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn-secondary btn-complete-all" id="completeAllActiveOrdersBtn" style="display:none;" title="Mark all active orders as Served/Completed to clear the screen while keeping 100% of sales">✅ Mark All Active Served</button>
             <button class="btn-secondary" id="toggleCompletedOrdersBtn">Show Completed Today</button>
           </div>
         </div>
+
         <div class="orders-grid" id="ordersGrid"></div>
       </div>
     </section>
@@ -233,282 +267,487 @@
     <!-- TAB 3: SALES & HISTORY -->
     <section class="view-panel" id="tab-sales">
       <div class="page-scroll">
-        <div class="section-header">
+        <div class="page-hero-bar sales-hero-bar">
           <div>
-            <h2>Sales Summary &amp; History</h2>
-            <div style="font-size:13px;color:var(--text-muted);">Includes counter POS &amp; verified QR phone orders. Auto-syncs to Google Sheets whenever Wi-Fi is available.</div>
+            <div class="section-eyebrow">DAILY REVENUE &amp; AUDIT LEDGER</div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 3px;">
+              <h2 style="margin:0;">Sales Summary &amp; History</h2>
+              <span class="pill preparing" id="sheetsSyncBadge" style="font-size:12px;">🟡 Connect Google Sheet</span>
+            </div>
+            <div style="font-size:13px;color:var(--text-muted);">Counter POS &amp; verified QR phone orders. Auto-syncs to Cloud &amp; Google Sheets on Wi-Fi.</div>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <span class="pill preparing" id="sheetsSyncBadge" style="font-size:12px;">🟡 Connect Google Sheet</span>
-            <input type="date" id="salesDateFilter" class="customer-input" style="width:auto;padding:8px 12px;" />
-            <button class="btn-primary" id="openGoogleSheetBtn" style="padding:8px 14px;font-size:13.5px;">📗 Open Live Google Sheet ↗</button>
-            <button class="btn-secondary" id="syncSheetsNowBtn" title="2-way sync: Pull all orders from Central Cloud &amp; Google Sheets, and push local orders" style="padding:8px 12px;font-size:13px;">🔄 Sync</button>
-            <button class="btn-secondary" id="openSheetsSetupBtn" title="Google Sheets Sync Settings" style="padding:8px 12px;font-size:13px;">⚙️</button>
-            <button class="btn-secondary" id="importCsvBtn" title="Restore or merge sales orders from a CSV backup" style="padding:8px 12px;font-size:13px;">📥 Import CSV</button>
+
+          <div class="sales-toolbar-controls">
+            <input type="date" id="salesDateFilter" class="customer-input sales-date-input" />
+            <button class="btn-primary" id="openGoogleSheetBtn" style="flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13.5px;">📗 Open Google Sheet ↗</button>
+            <button class="btn-secondary" id="syncSheetsNowBtn" title="2-way sync: Pull all orders from Central Cloud &amp; Google Sheets, and push local orders" style="min-height:40px;padding:8px 12px;font-size:13px;">🔄 Sync</button>
+            <button class="btn-secondary" id="openSheetsSetupBtn" title="Google Sheets Sync Settings" style="min-height:40px;padding:8px 11px;font-size:13px;">⚙️</button>
+            <button class="btn-secondary" id="importCsvBtn" title="Restore or merge sales orders from a CSV backup" style="min-height:40px;padding:8px 12px;font-size:13px;">📥 Import</button>
             <input type="file" id="importCsvFileInput" accept=".csv,.txt,text/csv,text/plain" style="display:none;" />
-            <button class="btn-secondary" id="exportCsvBtn" style="padding:8px 12px;font-size:13px;">⬇️ Export CSV</button>
+            <button class="btn-secondary" id="exportCsvBtn" title="Download CSV backup" style="min-height:40px;padding:8px 12px;font-size:13px;">⬇️ Export</button>
           </div>
         </div>
 
         <div class="stats-grid" id="salesStatsGrid"></div>
 
-        <h3 style="margin:16px 0 10px;font-size:16px;">Top Items Sold (Selected Date)</h3>
-        <div class="table-card" style="margin-bottom:20px;">
-          <table>
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>Qty Sold</th>
-                <th>Gross Sales</th>
-              </tr>
-            </thead>
-            <tbody id="topItemsBody"></tbody>
-          </table>
-        </div>
+        <div class="sales-tables-stack">
+          <div class="dashboard-panel">
+            <div class="dashboard-panel-head">
+              <div>
+                <h3 style="margin:0;font-size:16px;color:var(--espresso);">🔥 Top Items Sold</h3>
+                <div style="font-size:12px;color:var(--text-muted);">Best-performing items on selected date</div>
+              </div>
+            </div>
+            <div class="table-card plain">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th style="width:110px;">Qty Sold</th>
+                    <th style="width:140px;text-align:right;">Gross Sales</th>
+                  </tr>
+                </thead>
+                <tbody id="topItemsBody"></tbody>
+              </table>
+            </div>
+          </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:16px 0 10px;">
-          <h3 style="margin:0;font-size:16px;">Transactions</h3>
-        </div>
-        <div id="voidedOrdersRecoveryBar" class="void-recovery-banner" style="display:none;"></div>
-        <div class="table-card">
-          <table>
-            <thead>
-              <tr>
-                <th>Time / #</th>
-                <th>Customer</th>
-                <th>Items</th>
-                <th>Payment</th>
-                <th>Total</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="transactionsBody"></tbody>
-          </table>
+          <div class="dashboard-panel">
+            <div class="dashboard-panel-head">
+              <div>
+                <h3 style="margin:0;font-size:16px;color:var(--espresso);">🧾 Transactions Ledger</h3>
+                <div style="font-size:12px;color:var(--text-muted);">Reprint 58mm receipts/slips, add staff notes, edit, or PIN-void</div>
+              </div>
+            </div>
+            <div id="voidedOrdersRecoveryBar" class="void-recovery-banner" style="display:none;margin:12px 16px 0;"></div>
+            <div class="table-card plain">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time / #</th>
+                    <th>Customer</th>
+                    <th>Items</th>
+                    <th>Payment</th>
+                    <th>Total</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="transactionsBody"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- TAB 4: MENU, QR & E-WALLET SETTINGS -->
+    <!-- TAB 4: SETTINGS HUB (FORMERLY MENU & QR) -->
     <section class="view-panel" id="tab-menu-qr">
-      <div class="page-scroll">
-        <!-- QR Standee Generator -->
-        <div class="qr-banner">
-          <div class="qr-preview-box">
-            <div style="font-weight:800;font-size:13px;letter-spacing:1px;color:var(--espresso);margin-bottom:6px;">TAMBAYAN CAFE MENU</div>
-            <div id="qrCodeContainer"></div>
-            <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Scan to View &amp; Order</div>
-          </div>
-          <div class="qr-info">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-              <h2 style="margin:0;">Customer QR Menu &amp; Ordering</h2>
-              <span class="pill" id="cloudConnectionBadge">Offline Mode</span>
-            </div>
-            <div style="font-size:13.5px;color:var(--text-muted);line-height:1.45;">
-              Universal QR link for tables and counter. Customers use this exact same QR code to browse the menu and submit phone orders.
-            </div>
-            <input type="text" id="qrUrlInput" class="url-input" placeholder="https://fanning-fan.github.io/tambayan-cafe-pos/menu.html" />
-            <div style="display:flex;gap:10px;flex-wrap:wrap;">
-              <button class="btn-primary" id="printQrCardBtn" style="flex:0 0 auto;">🖨️ Print QR Standee</button>
-              <a href="menu.html" target="_blank" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;">👀 Preview Customer QR Page</a>
-            </div>
-          </div>
-        </div>
-
-        <!-- 58MM THERMAL RECEIPT & KITCHEN PRINTER SETTINGS (ATP RP21 USB + BLUETOOTH) -->
-        <div class="settings-card" id="thermalPrinterCard">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
-            <div style="flex:1;min-width:250px;">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
-                <h3 style="margin:0;font-size:17px;">🖨️ 58mm Thermal Printer — Customer Receipt &amp; Kitchen Slip</h3>
-                <span class="pill completed" id="printerConnBadge">⚪ Ready for Setup</span>
-              </div>
-              <div style="font-size:13px;color:var(--text-muted);line-height:1.45;">
-                Pre-tuned for your <strong>ATP RP21 58mm USB + Bluetooth Thermal Printer</strong> (57×30mm paper rolls, 32 chars/line, manual tear bar). Print a <strong>Customer Receipt</strong>, a bold <strong>Kitchen Order Slip</strong> for downstairs, or <strong>Both</strong> in 1 tap!
-              </div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <button type="button" class="btn-primary" id="connectBtPrinterBtn" style="flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13.5px;">🔵 Connect Bluetooth (RP21)</button>
-              <button type="button" class="btn-secondary" id="connectUsbPrinterBtn" style="flex:0 0 auto;min-height:40px;padding:8px 13px;font-size:13px;">🔌 USB</button>
-              <button type="button" class="btn-secondary" id="disconnectPrinterBtn" style="display:none;flex:0 0 auto;min-height:40px;padding:8px 12px;font-size:13px;color:var(--red);border-color:#f1c2be;">✕ Disconnect</button>
-              <button type="button" class="btn-secondary" id="testThermalPrintBtn" style="flex:0 0 auto;min-height:40px;padding:8px 14px;font-size:13px;font-weight:800;">🧪 Test Print (58mm)</button>
-            </div>
+      <div class="settings-hub">
+        <!-- Settings Sidebar Navigation -->
+        <aside class="settings-sidebar">
+          <div class="settings-sidebar-head">
+            <div class="section-eyebrow">CONTROL CENTER</div>
+            <h2 style="margin:2px 0 2px;font-size:19px;color:var(--espresso);">⚙️ Settings</h2>
+            <div style="font-size:12px;color:var(--text-muted);">Menu, printer, QR &amp; tablet</div>
           </div>
 
-          <div class="printer-guide-box" id="printerDeviceGuideBox"></div>
+          <div class="settings-nav-list" id="settingsSubNav">
+            <button type="button" class="settings-nav-btn active" data-snav="menu">
+              <span class="settings-nav-icon">🍽️</span>
+              <span class="settings-nav-copy">
+                <strong>Menu &amp; Add-Ons</strong>
+                <small>Items, prices &amp; quick buttons</small>
+              </span>
+            </button>
 
-          <div class="printer-settings-grid">
-            <div>
-              <label class="mod-group-title" for="printerAutoPrintSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Auto-Print After Checkout Confirm</label>
-              <select id="printerAutoPrintSelect" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;">
-                <option value="off">Off (Tap Kitchen / Receipt when needed)</option>
-                <option value="both">⚡ Print Both (Receipt + Kitchen Slip)</option>
-                <option value="kitchen">🍳 Print Kitchen Order Slip Only</option>
-                <option value="receipt">🧾 Print Customer Receipt Only</option>
-              </select>
-            </div>
-            <div>
-              <label class="mod-group-title" for="printerPaperWidthSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Paper Roll Width</label>
-              <select id="printerPaperWidthSelect" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;">
-                <option value="58">58mm — ATP RP21 (57×30mm roll, 32 cols)</option>
-                <option value="80">80mm Wide Counter Printer (48 cols)</option>
-              </select>
-            </div>
-            <div>
-              <label class="mod-group-title" for="printerFeedLinesSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Tear-Bar Bottom Paper Feed</label>
-              <select id="printerFeedLinesSelect" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;">
-                <option value="2">Short (+2 lines)</option>
-                <option value="4">Standard RP21 Tear Margin (+4 lines)</option>
-                <option value="6">Extra Tall Tear Margin (+6 lines)</option>
-              </select>
-            </div>
-          </div>
+            <button type="button" class="settings-nav-btn" data-snav="printer">
+              <span class="settings-nav-icon">🖨️</span>
+              <span class="settings-nav-copy">
+                <strong>Thermal Printer</strong>
+                <small>58mm Receipt &amp; Kitchen Slip</small>
+              </span>
+            </button>
 
-          <div class="printer-settings-grid" style="margin-top:10px;">
-            <div>
-              <label class="mod-group-title" for="printerSubtitleInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Receipt Tagline / Subtitle</label>
-              <input type="text" id="printerSubtitleInput" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;" maxlength="64" placeholder="Coffee • Matcha • Wings • Meals" />
-            </div>
-            <div>
-              <label class="mod-group-title" for="printerHeaderNoteInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Optional Address / Contact Line</label>
-              <input type="text" id="printerHeaderNoteInput" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;" maxlength="80" placeholder="Optional address or phone on receipt" />
-            </div>
-            <div>
-              <label class="mod-group-title" for="printerFooterInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Receipt Thank-You Footer</label>
-              <input type="text" id="printerFooterInput" class="customer-input" style="width:100%;padding:8px 10px;font-size:13.5px;" maxlength="80" placeholder="Thank you for visiting Tambayan!" />
-            </div>
-          </div>
+            <button type="button" class="settings-nav-btn" data-snav="qr">
+              <span class="settings-nav-icon">📲</span>
+              <span class="settings-nav-copy">
+                <strong>QR Menu &amp; Sync</strong>
+                <small>Standee, order code &amp; Sheets</small>
+              </span>
+            </button>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
-            <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--espresso);cursor:pointer;">
-              <input type="checkbox" id="printerKitchenLargeChk" style="width:17px;height:17px;" checked />
-              Print extra-tall bold items on Kitchen Order Slips (easier for kitchen downstairs to read fast)
-            </label>
-            <button type="button" class="btn-primary" id="savePrinterSettingsBtn" style="flex:0 0 auto;min-height:40px;padding:8px 18px;font-size:13.5px;">💾 Save Printer Settings</button>
-          </div>
-        </div>
+            <button type="button" class="settings-nav-btn" data-snav="pos">
+              <span class="settings-nav-icon">📱</span>
+              <span class="settings-nav-copy">
+                <strong>Register &amp; Tablet</strong>
+                <small>Cashier rules &amp; screen fit</small>
+              </span>
+            </button>
 
-        <!-- TABLET SCREEN & BOTTOM BAR FIT (PER-DEVICE) -->
-        <div class="settings-card" id="tabletScreenFitCard">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
-            <div>
-              <h3 style="margin:0 0 4px;font-size:17px;">📱 Tablet Bottom Screen Fit (Samsung / iPad Installed App)</h3>
-              <div style="font-size:13px;color:var(--text-muted);" id="screenFitHint">
-                Lifts bottom buttons (Clear, Charge &amp; Confirm) above your tablet's full-screen navigation bar or taskbar. Saved individually on this device.
-              </div>
-            </div>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;" id="screenLiftPresetsRow">
-            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="auto">✨ Auto</button>
-            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="0">0px (None)</button>
-            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="32">+32px (Gesture Bar)</button>
-            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="64">+64px (Android Nav / Taskbar)</button>
-            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="92">+92px (Tall Taskbar)</button>
-            <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="120">+120px (Extra Lift)</button>
-          </div>
-        </div>
-
-        <!-- CASHIER MANDATORY CUSTOMER NAME SETTING -->
-        <div class="settings-card" id="cashierNameSettingCard">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-            <div style="flex:1;min-width:240px;">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
-                <h3 style="margin:0;font-size:17px;">👤 Mandatory Customer Name at Cashier</h3>
-                <span class="pill ready" id="requireCustNameBadge">🟢 REQUIRED: ON</span>
-              </div>
-              <div style="font-size:13px;color:var(--text-muted);" id="requireCustNameHint">
-                Cashier must ask and enter the customer's name before confirming an order (prevents unnamed Walk-in tickets).
-              </div>
-            </div>
-            <button type="button" class="btn-secondary name-req-toggle-btn is-on" id="toggleRequireCustNameBtn" style="flex:0 0 auto;">
-              Turn Off Mandatory Name
+            <button type="button" class="settings-nav-btn" data-snav="backups">
+              <span class="settings-nav-icon">🛡️</span>
+              <span class="settings-nav-copy">
+                <strong>Backups &amp; Rollback</strong>
+                <small>Saved states &amp; reset guard</small>
+              </span>
             </button>
           </div>
-        </div>
+        </aside>
 
-        <!-- PHASE 2: PHONE SELF-ORDERING ANTI-SPAM SETTINGS -->
-        <div class="settings-card" id="qrSettingsCard">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
-            <div>
-              <h3 style="margin:0 0 4px;font-size:17px;">🛡️ Phone Self-Ordering Settings</h3>
-              <div style="font-size:13px;color:var(--text-muted);" id="qrSettingsHint">
-                All QR phone orders are paid in person at the counter (Cash, GCash, Maya, or Card). You can optionally turn on a Standee Order Code below to block outside prank orders.
+        <!-- Settings Content Panes -->
+        <div class="settings-content" id="settingsContentScroll">
+          <!-- STUPID-PROOF ADMIN GUARD BANNER (PROTECTS CORE SETTINGS DURING SHIFTS) -->
+          <div class="admin-guard-banner" id="adminGuardBanner">
+            <div class="admin-guard-info">
+              <span class="admin-guard-icon" id="adminGuardIcon">🛡️</span>
+              <div>
+                <div class="admin-guard-title" id="adminGuardTitle">Safe Shift Mode Active — Core Settings Protected</div>
+                <div class="admin-guard-sub" id="adminGuardSub">Sold-Out toggles &amp; Printer Connect work normally. Menu prices, deletions, QR &amp; sync settings require Admin PIN.</div>
+              </div>
+            </div>
+            <div class="admin-guard-actions">
+              <button type="button" class="btn-secondary admin-quick-snap-btn" id="quickSaveStateTopBtn" title="Save a rollback checkpoint of current menu &amp; settings">📸 Save State</button>
+              <button type="button" class="btn-primary admin-guard-btn" id="toggleAdminGuardBtn">🔑 Unlock Admin Edits</button>
+            </div>
+          </div>
+
+          <!-- RECENT AUTO-SNAPSHOT UNDO / ROLLBACK NOTICE -->
+          <div class="recent-snapshot-bar" id="recentSafetySnapshotBar" style="display:none;">
+            <div style="min-width:0;">
+              <strong id="recentSnapshotBarTitle">🛡️ Auto-saved state before change</strong>
+              <span style="font-size:12px;color:var(--text-muted);margin-left:6px;">You can roll back anytime in Backups &amp; Rollback.</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <button type="button" class="btn-secondary" id="viewRecentSnapshotsBtn" style="min-height:32px;padding:4px 11px;font-size:12px;font-weight:800;">↩ View States</button>
+              <button type="button" class="btn-secondary" id="dismissRecentSnapshotBarBtn" style="min-height:32px;width:32px;padding:0;font-size:13px;" aria-label="Dismiss">✕</button>
+            </div>
+          </div>
+
+          <!-- PANE 1: MENU CATALOG & QUICK ADD-ONS -->
+          <div class="settings-pane active" id="spane-menu">
+            <div class="settings-card">
+              <div class="section-header" style="margin-bottom:14px;">
+                <div>
+                  <div class="section-eyebrow">LIVE CATALOG</div>
+                  <h2 style="margin:2px 0 3px;">Menu Manager (<span id="menuTotalCount">0</span> items)</h2>
+                  <div style="font-size:13px;color:var(--text-muted);">Toggle <strong>Available / Sold Out</strong> anytime during a shift. Unlock Admin Mode to edit prices, options, or add items.</div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-secondary" id="jumpToBackupsFromMenuBtn" style="min-height:42px;padding:9px 14px;font-size:13px;">🛡️ Saved States</button>
+                  <button class="btn-primary" id="addNewItemBtn" style="flex:0 0 auto;min-height:42px;padding:9px 16px;font-size:14px;">+ Add Menu Item</button>
+                </div>
+              </div>
+
+              <div class="menu-mgr-filter-bar">
+                <div class="search-box" style="flex:1;min-width:220px;">
+                  <span class="search-icon" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  </span>
+                  <input type="text" id="menuMgrSearch" class="customer-input" placeholder="Filter items, flavors, or categories..." />
+                </div>
+                <select id="menuMgrCatFilter" class="customer-input" style="width:auto;min-width:200px;">
+                  <option value="all">All Categories</option>
+                </select>
+              </div>
+
+              <div class="table-card">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Item Name</th>
+                      <th>Category</th>
+                      <th>Price</th>
+                      <th>Options / Flavors</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="menuManagerBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- SAVED ADDITIONALS & SUBSTITUTIONS PRESETS -->
+            <div class="settings-card" id="addonPresetsCard">
+              <div style="margin-bottom:12px;">
+                <div class="section-eyebrow">1-TAP MODIFIER SHORTCUTS</div>
+                <h3 style="margin:2px 0 4px;font-size:17px;color:var(--espresso);">➕ Saved Additionals &amp; Substitutions</h3>
+                <div style="font-size:13px;color:var(--text-muted);line-height:1.45;">
+                  Staff can always type any custom add-on or substitution &amp; price on the spot. Save your most common requests below as 1-tap quick buttons!
+                </div>
+              </div>
+
+              <div class="preset-builder-bar">
+                <select id="newPresetKind" class="customer-input" style="flex:0 0 auto;width:150px;padding:9px 10px;font-size:13.5px;">
+                  <option value="Add">➕ Additional</option>
+                  <option value="Sub">🔄 Substitution</option>
+                </select>
+                <input type="text" id="newPresetName" class="customer-input" placeholder="e.g. Extra Espresso Shot, Oat Milk, Vanilla Syrup..." style="flex:1;min-width:190px;padding:9px 12px;font-size:14px;" />
+                <input type="number" id="newPresetPrice" class="customer-input" placeholder="Price (₱)" step="1" style="flex:0 0 auto;width:115px;padding:9px 10px;font-size:14px;" />
+                <select id="newPresetScope" class="customer-input" style="flex:0 0 auto;width:140px;padding:9px 10px;font-size:13.5px;">
+                  <option value="drink">☕ Drinks</option>
+                  <option value="all">🍽️ All Items</option>
+                  <option value="food">🍳 Food Only</option>
+                </select>
+                <button type="button" class="btn-primary" id="addPresetBtn" style="flex:0 0 auto;padding:9px 16px;min-height:42px;font-size:13.5px;">+ Save Shortcut</button>
+              </div>
+
+              <div id="savedPresetsContainer" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+            </div>
+          </div>
+
+          <!-- PANE 2: 58MM THERMAL PRINTER -->
+          <div class="settings-pane" id="spane-printer">
+            <div class="settings-card" id="thermalPrinterCard">
+              <div class="printer-hero-head">
+                <div style="flex:1;min-width:240px;">
+                  <div class="section-eyebrow">HARDWARE &amp; RECEIPTS</div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 5px;">
+                    <h2 style="margin:0;font-size:19px;color:var(--espresso);">🖨️ 58mm Thermal Printer (ATP RP21)</h2>
+                    <span class="pill completed" id="printerConnBadge">⚪ Ready for Setup</span>
+                  </div>
+                  <div style="font-size:13px;color:var(--text-muted);line-height:1.45;">
+                    Configured for your <strong>ATP RP21 58mm USB + Bluetooth Thermal Printer</strong> (57×30mm paper rolls, 32 columns, manual tear bar). Print Customer Receipts and downstairs Kitchen Order Slips.
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button type="button" class="btn-primary" id="connectBtPrinterBtn" style="flex:0 0 auto;min-height:42px;padding:9px 15px;font-size:13.5px;">🔵 Connect Bluetooth (RP21)</button>
+                  <button type="button" class="btn-secondary" id="connectUsbPrinterBtn" style="flex:0 0 auto;min-height:42px;padding:9px 13px;font-size:13px;">🔌 USB</button>
+                  <button type="button" class="btn-secondary" id="disconnectPrinterBtn" style="display:none;flex:0 0 auto;min-height:42px;padding:9px 12px;font-size:13px;color:var(--red);border-color:#f1c2be;">✕ Disconnect</button>
+                  <button type="button" class="btn-secondary" id="testThermalPrintBtn" style="flex:0 0 auto;min-height:42px;padding:9px 14px;font-size:13px;font-weight:800;">🧪 Test Print (58mm)</button>
+                </div>
+              </div>
+
+              <div class="printer-guide-box" id="printerDeviceGuideBox"></div>
+
+              <div class="settings-subpanel">
+                <div class="settings-subpanel-title">⚡ Print Workflow &amp; Paper Layout</div>
+                <div class="printer-settings-grid">
+                  <div>
+                    <label class="mod-group-title" for="printerAutoPrintSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Auto-Print After Checkout Confirm</label>
+                    <select id="printerAutoPrintSelect" class="customer-input" style="width:100%;padding:9px 10px;font-size:13.5px;">
+                      <option value="off">Off (Tap Print button when needed)</option>
+                      <option value="both">⚡ Print Both (Receipt + Kitchen Slip)</option>
+                      <option value="kitchen">🍳 Print Kitchen Order Slip Only</option>
+                      <option value="receipt">🧾 Print Customer Receipt Only</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="mod-group-title" for="printerPaperWidthSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Paper Roll Width</label>
+                    <select id="printerPaperWidthSelect" class="customer-input" style="width:100%;padding:9px 10px;font-size:13.5px;">
+                      <option value="58">58mm — ATP RP21 (57×30mm roll, 32 cols)</option>
+                      <option value="80">80mm Wide Counter Printer (48 cols)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="mod-group-title" for="printerFeedLinesSelect" style="display:block;font-size:12.5px;margin-bottom:5px;">Tear-Bar Bottom Paper Feed</label>
+                    <select id="printerFeedLinesSelect" class="customer-input" style="width:100%;padding:9px 10px;font-size:13.5px;">
+                      <option value="2">Short (+2 blank lines)</option>
+                      <option value="4">Standard RP21 Tear Margin (+4 lines)</option>
+                      <option value="6">Extra Tall Tear Margin (+6 lines)</option>
+                    </select>
+                  </div>
+                </div>
+                <label style="display:flex;align-items:center;gap:9px;font-size:13px;font-weight:700;color:var(--espresso);cursor:pointer;margin-top:12px;">
+                  <input type="checkbox" id="printerKitchenLargeChk" style="width:18px;height:18px;" checked />
+                  Print extra-tall bold item names on Kitchen Order Slips (easier for downstairs kitchen to read at a glance)
+                </label>
+              </div>
+
+              <div class="settings-subpanel" style="margin-top:12px;">
+                <div class="settings-subpanel-title">🧾 Customer Receipt Header &amp; Footer</div>
+                <div class="printer-settings-grid">
+                  <div>
+                    <label class="mod-group-title" for="printerSubtitleInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Receipt Tagline / Subtitle</label>
+                    <input type="text" id="printerSubtitleInput" class="customer-input" style="width:100%;padding:9px 10px;font-size:13.5px;" maxlength="64" placeholder="Coffee • Matcha • Wings • Meals" />
+                  </div>
+                  <div>
+                    <label class="mod-group-title" for="printerHeaderNoteInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Optional Address / Contact Line</label>
+                    <input type="text" id="printerHeaderNoteInput" class="customer-input" style="width:100%;padding:9px 10px;font-size:13.5px;" maxlength="80" placeholder="Optional address or phone on receipt" />
+                  </div>
+                  <div>
+                    <label class="mod-group-title" for="printerFooterInput" style="display:block;font-size:12.5px;margin-bottom:5px;">Receipt Thank-You Footer</label>
+                    <input type="text" id="printerFooterInput" class="customer-input" style="width:100%;padding:9px 10px;font-size:13.5px;" maxlength="80" placeholder="Thank you for visiting Tambayan!" />
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:flex-end;margin-top:12px;">
+                  <button type="button" class="btn-primary" id="savePrinterSettingsBtn" style="flex:0 0 auto;min-height:42px;padding:9px 18px;font-size:13.5px;">💾 Save Printer Settings</button>
+                </div>
               </div>
             </div>
           </div>
 
-          <div style="padding-top:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-              <label style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;cursor:pointer;">
-                <input type="checkbox" id="requirePinCheckbox" style="width:18px;height:18px;" />
-                Require Standee Code on Phone Orders (Anti-Prank)
-              </label>
-              <input type="text" id="standeePinInput" class="customer-input" placeholder="Code (e.g. 25)" style="width:140px;padding:7px 10px;font-size:14px;" />
+          <!-- PANE 3: QR STANDEE, SELF-ORDERING & CLOUD SYNC -->
+          <div class="settings-pane" id="spane-qr">
+            <div class="qr-banner">
+              <div class="qr-preview-box">
+                <div style="font-weight:800;font-size:12.5px;letter-spacing:1px;color:var(--espresso);margin-bottom:6px;">TAMBAYAN CAFE MENU</div>
+                <div id="qrCodeContainer"></div>
+                <div style="font-size:11px;color:var(--text-muted);margin-top:5px;">Scan to View &amp; Order</div>
+              </div>
+              <div class="qr-info">
+                <div class="section-eyebrow">TABLE &amp; COUNTER QR STANDEE</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 6px;">
+                  <h2 style="margin:0;">Customer QR Menu &amp; Self-Ordering</h2>
+                  <span class="pill" id="cloudConnectionBadge">Offline Mode</span>
+                </div>
+                <div style="font-size:13.5px;color:var(--text-muted);line-height:1.45;">
+                  Universal QR link for tables and counter. Locked against accidental edits so your printed table QR standees never break.
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;margin:10px 0 12px;">
+                  <input type="text" id="qrUrlInput" class="customer-input qr-url-locked" style="margin:0;" placeholder="https://fanning-fan.github.io/tambayan-cafe-pos/menu.html" readonly />
+                  <button type="button" class="btn-secondary" id="unlockQrUrlEditBtn" style="flex:0 0 auto;min-height:42px;padding:8px 13px;font-size:13px;">🔒 Edit Link</button>
+                </div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                  <button class="btn-primary" id="printQrCardBtn" style="flex:0 0 auto;min-height:42px;padding:9px 16px;font-size:14px;">🖨️ Print QR Standee</button>
+                  <a href="menu.html" target="_blank" class="btn-secondary" style="text-decoration:none;display:inline-flex;align-items:center;min-height:42px;padding:9px 14px;font-size:13.5px;">👀 Preview Customer Menu ↗</a>
+                </div>
+              </div>
             </div>
-            <button type="button" class="btn-primary" id="saveQrSettingsBtn" style="flex:0 0 auto;padding:10px 18px;">💾 Save QR Settings</button>
-          </div>
-        </div>
 
-        <!-- SAVED ADDITIONALS & SUBSTITUTIONS PRESETS (SELF-PRICED BY STAFF) -->
-        <div class="settings-card" id="addonPresetsCard">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
-            <div>
-              <h3 style="margin:0 0 4px;font-size:17px;">➕ Drink &amp; Menu Additionals / Substitutions (Self-Priced)</h3>
-              <div style="font-size:13px;color:var(--text-muted);">
-                Cashiers and bartenders can always type any custom additional or substitution &amp; price on the spot for <strong>any</strong> menu item. You can also save reusable 1-tap quick buttons and prices below whenever ready!
+            <div class="settings-card" id="qrSettingsCard">
+              <div style="margin-bottom:10px;">
+                <div class="section-eyebrow">ORDER VERIFICATION &amp; ANTI-SPAM</div>
+                <h3 style="margin:2px 0 4px;font-size:17px;color:var(--espresso);">🛡️ Phone Self-Ordering Protection</h3>
+                <div style="font-size:13px;color:var(--text-muted);line-height:1.45;" id="qrSettingsHint">
+                  All QR phone orders pay in person at the counter before kitchen prep begins. Optionally enable a Standee Code below to block outside prank orders.
+                </div>
+              </div>
+
+              <div class="settings-subpanel" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+                <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                  <label style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;cursor:pointer;color:var(--espresso);">
+                    <input type="checkbox" id="requirePinCheckbox" style="width:18px;height:18px;" />
+                    Require Standee Order Code on Customer Phones
+                  </label>
+                  <input type="text" id="standeePinInput" class="customer-input" placeholder="Code (e.g. 25)" style="width:140px;padding:8px 10px;font-size:14px;" />
+                </div>
+                <button type="button" class="btn-primary" id="saveQrSettingsBtn" style="flex:0 0 auto;min-height:42px;padding:9px 18px;font-size:13.5px;">💾 Save QR Settings</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+                <div style="flex:1;min-width:240px;">
+                  <div class="section-eyebrow">CLOUD &amp; SPREADSHEET BACKUP</div>
+                  <h3 style="margin:2px 0 4px;font-size:17px;color:var(--espresso);">📗 Live Google Sheets &amp; Cloud Sync</h3>
+                  <div style="font-size:13px;color:var(--text-muted);line-height:1.45;">
+                    Manage your Google Sheets webhook URL, open the live 4-tab sales spreadsheet, or run a full 2-way order sync.
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-secondary" id="settingsSyncNowShortcutBtn" style="min-height:42px;padding:9px 14px;font-size:13.5px;">🔄 Sync Now</button>
+                  <button type="button" class="btn-secondary" id="settingsConfigureSheetsShortcutBtn" style="min-height:42px;padding:9px 14px;font-size:13.5px;">⚙️ Configure Sheets</button>
+                  <button type="button" class="btn-primary" id="settingsOpenSheetShortcutBtn" style="flex:0 0 auto;min-height:42px;padding:9px 15px;font-size:13.5px;">📗 Open Sheet ↗</button>
+                </div>
               </div>
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
-            <select id="newPresetKind" class="customer-input" style="flex:0 0 auto;width:155px;padding:9px 10px;font-size:13.5px;">
-              <option value="Add">➕ Additional</option>
-              <option value="Sub">🔄 Substitution</option>
-            </select>
-            <input type="text" id="newPresetName" class="customer-input" placeholder="e.g. Extra Espresso Shot, Oat Milk, Vanilla Syrup, Extra Cheese..." style="flex:1;min-width:200px;padding:9px 12px;font-size:14px;" />
-            <input type="number" id="newPresetPrice" class="customer-input" placeholder="Price (₱)" step="1" style="flex:0 0 auto;width:120px;padding:9px 10px;font-size:14px;" />
-            <select id="newPresetScope" class="customer-input" style="flex:0 0 auto;width:145px;padding:9px 10px;font-size:13.5px;">
-              <option value="drink">☕ Drinks</option>
-              <option value="all">🍽️ All Items</option>
-              <option value="food">🍳 Food Only</option>
-            </select>
-            <button type="button" class="btn-primary" id="addPresetBtn" style="flex:0 0 auto;padding:9px 16px;min-height:42px;font-size:14px;">+ Save Quick Button</button>
+          <!-- PANE 4: REGISTER RULES & TABLET DISPLAY -->
+          <div class="settings-pane" id="spane-pos">
+            <div class="settings-card" id="cashierNameSettingCard">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;">
+                <div style="flex:1;min-width:240px;">
+                  <div class="section-eyebrow">CASHIER WORKFLOW</div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 4px;">
+                    <h3 style="margin:0;font-size:17px;color:var(--espresso);">👤 Mandatory Customer Name at Checkout</h3>
+                    <span class="pill ready" id="requireCustNameBadge">🟢 REQUIRED: ON</span>
+                  </div>
+                  <div style="font-size:13px;color:var(--text-muted);line-height:1.45;" id="requireCustNameHint">
+                    Cashier must ask and enter the customer's name before confirming an order (prevents unnamed Walk-in tickets).
+                  </div>
+                </div>
+                <button type="button" class="btn-secondary name-req-toggle-btn is-on" id="toggleRequireCustNameBtn" style="flex:0 0 auto;">
+                  Turn Off Mandatory Name
+                </button>
+              </div>
+            </div>
+
+            <div class="settings-card" id="tabletScreenFitCard">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                <div style="flex:1;min-width:240px;">
+                  <div class="section-eyebrow">PER-DEVICE DISPLAY</div>
+                  <h3 style="margin:2px 0 4px;font-size:17px;color:var(--espresso);">📱 Tablet Bottom Screen Fit (iPad &amp; Android)</h3>
+                  <div style="font-size:13px;color:var(--text-muted);line-height:1.45;" id="screenFitHint">
+                    Lifts bottom buttons (Clear, Charge &amp; Confirm) above your tablet's full-screen gesture bar or taskbar. Saved individually on this device.
+                  </div>
+                </div>
+                <button type="button" class="btn-secondary" id="cycleScreenLiftBtn" title="Cycle bottom screen margin" style="min-height:38px;padding:6px 12px;font-size:12.5px;font-weight:800;">
+                  ↕️ Current: <span id="topLiftLabel">Fit</span>
+                </button>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;" id="screenLiftPresetsRow">
+                <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="auto">✨ Auto</button>
+                <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="0">0px (None)</button>
+                <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="32">+32px (Gesture Bar)</button>
+                <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="64">+64px (Android Nav / Taskbar)</button>
+                <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="92">+92px (Tall Taskbar)</button>
+                <button type="button" class="btn-secondary screen-lift-preset-btn" data-lift="120">+120px (Extra Lift)</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+                <div>
+                  <div class="section-eyebrow">APP &amp; OFFLINE ENGINE</div>
+                  <h3 style="margin:2px 0 4px;font-size:17px;color:var(--espresso);">☕ Tambayan Cafe POS — Offline-First PWA</h3>
+                  <div style="font-size:13px;color:var(--text-muted);line-height:1.45;">
+                    All orders and menu changes save locally onto this device first so slow or dropped Wi-Fi never interrupts service.
+                  </div>
+                </div>
+                <button type="button" class="btn-secondary" data-app-version style="min-height:40px;padding:8px 14px;font-size:13px;font-weight:800;opacity:1;">v1.42</button>
+              </div>
+            </div>
           </div>
 
-          <div id="savedPresetsContainer" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
-        </div>
+          <!-- PANE 5: SAVED STATES, ROLLBACK TIME MACHINE & HIGH-FRICTION DANGER ZONE -->
+          <div class="settings-pane" id="spane-backups">
+            <div class="settings-card">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+                <div style="flex:1;min-width:250px;">
+                  <div class="section-eyebrow">STATE TIME MACHINE &amp; RESTORE POINTS</div>
+                  <h2 style="margin:2px 0 4px;font-size:19px;color:var(--espresso);">🛡️ Saved States &amp; Instant Rollback</h2>
+                  <div style="font-size:13px;color:var(--text-muted);line-height:1.45;">
+                    Save named checkpoints anytime — and the POS <strong>automatically snapshots your state</strong> right before any major menu, category, or settings change so you can always roll back cleanly.
+                  </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-secondary" id="exportStateBackupBtn" style="min-height:42px;padding:9px 14px;font-size:13px;">⬇️ Export Backup (.json)</button>
+                  <button type="button" class="btn-secondary" id="importStateBackupBtn" style="min-height:42px;padding:9px 14px;font-size:13px;">📥 Restore Backup File</button>
+                  <input type="file" id="importStateBackupFileInput" accept=".json,application/json" style="display:none;" />
+                </div>
+              </div>
 
-        <div class="section-header">
-          <div>
-            <h2>Menu Manager (<span id="menuTotalCount">0</span> items)</h2>
-            <div style="font-size:13px;color:var(--text-muted);">Toggle Sold Out or adjust prices — syncs live to customers' QR menus when connected!</div>
+              <div class="snapshot-create-bar">
+                <input type="text" id="newSnapshotLabelInput" class="customer-input" maxlength="80" placeholder="Checkpoint name (e.g. Official Menu, Before Promo...)" style="flex:1;min-width:200px;" />
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--espresso);cursor:pointer;white-space:nowrap;">
+                  <input type="checkbox" id="newSnapshotPinChk" style="width:17px;height:17px;" checked />
+                  📌 Pin Checkpoint
+                </label>
+                <button type="button" class="btn-primary" id="createManualSnapshotBtn" style="flex:0 0 auto;min-height:42px;padding:9px 16px;font-size:13.5px;">📸 Save Current State</button>
+              </div>
+
+              <div class="snapshots-list" id="snapshotsTimelineList"></div>
+            </div>
+
+            <!-- ISOLATED HIGH-FRICTION DANGER ZONE (MOVED OUT OF EVERYDAY TOOLBARS) -->
+            <details class="danger-zone-drawer">
+              <summary class="danger-zone-summary">
+                <span>⚠️ Advanced Danger Zone (Factory Menu Reset)</span>
+                <span class="danger-zone-hint">Protected by 5s Lock + Typed Phrase + Staff PIN</span>
+              </summary>
+              <div class="danger-zone-body">
+                <div style="flex:1;min-width:240px;">
+                  <div style="font-weight:800;font-size:15px;color:#991b1b;margin-bottom:3px;">Factory Reset Menu to Original Printed Defaults</div>
+                  <div style="font-size:12.5px;color:#7f1d1d;line-height:1.45;">
+                    Replaces all current items, custom prices, and custom option groups with the original baseline Tambayan printed menu. An automatic rollback snapshot is always saved right before resetting.
+                  </div>
+                </div>
+                <button type="button" class="btn-secondary danger-reset-btn" id="resetMenuBtn">⚠️ Factory Reset Menu...</button>
+              </div>
+            </details>
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn-primary" id="addNewItemBtn" style="flex:0 0 auto;padding:10px 16px;">+ Add Item</button>
-            <button class="btn-secondary" id="resetMenuBtn">Reset Default Menu</button>
-          </div>
-        </div>
-
-        <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <input type="text" id="menuMgrSearch" class="customer-input" placeholder="Search items, flavors, or categories..." style="flex:1;min-width:220px;max-width:380px;" />
-          <select id="menuMgrCatFilter" class="customer-input" style="width:auto;min-width:185px;">
-            <option value="all">All Categories</option>
-          </select>
-        </div>
-
-        <div class="table-card">
-          <table>
-            <thead>
-              <tr>
-                <th>Item Name</th>
-                <th>Category</th>
-                <th>Price (₱)</th>
-                <th>Options / Flavors</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="menuManagerBody"></tbody>
-          </table>
         </div>
       </div>
     </section>
@@ -568,9 +807,9 @@
           </div>
         </div>
 
-        <div style="background:var(--cream);padding:12px 14px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;" id="amountDueBanner">
+        <div class="checkout-amount-banner" id="amountDueBanner">
           <span style="font-weight:700;" id="checkoutTotalDueLabel">Amount Due</span>
-          <span id="checkoutTotalDue" style="font-size:24px;font-weight:900;color:var(--espresso);">₱0.00</span>
+          <span id="checkoutTotalDue" style="font-size:25px;font-weight:900;color:var(--espresso);font-variant-numeric:tabular-nums;">₱0.00</span>
         </div>
 
         <div id="editOrderStageRow" style="display:none;">
@@ -608,7 +847,7 @@
         </div>
 
         <div class="checkout-print-bar" id="checkoutPrintBar">
-          <span class="checkout-print-label">🖨️ Print on Confirm:</span>
+          <span class="checkout-print-label">🖨️ Auto-Print:</span>
           <div class="checkout-print-pills" id="checkoutPrintPills">
             <button type="button" class="chk-print-pill active" data-apmode="off">Off</button>
             <button type="button" class="chk-print-pill" data-apmode="kitchen">🍳 Kitchen</button>
@@ -707,7 +946,7 @@
 
           <div id="modGroupsBuilderList" style="display:flex;flex-direction:column;gap:10px;"></div>
 
-          <label id="applyModsToCatWrap" style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-muted);cursor:pointer;user-select:none;padding-top:2px;">
+          <label id="applyModsToCatWrap" style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-muted);cursor:pointer;padding-top:2px;">
             <input type="checkbox" id="applyModsToCategoryChk" style="width:15px;height:15px;" />
             <span>⚡ Also apply these exact option groups to all items in <strong id="applyModsCatLabel">this category</strong></span>
           </label>
@@ -738,7 +977,7 @@
           Orders, edits, and voids sync automatically to 4 color-coded tabs (<strong>Sales Overview</strong> with From/To period calendar filter, <strong>Daily Summary</strong>, <strong>Transactions</strong>, and <strong>Best Sellers</strong>) whenever the tablet has Wi-Fi.
         </div>
         <div>
-          <label class="mod-group-title" style="display:block;">Google Sheet Link (Opened by "Open Live Google Sheet")</label>
+          <label class="mod-group-title" style="display:block;">Google Sheet Link (Opened by "Open Google Sheet")</label>
           <input type="url" id="sheetsDocUrlInput" class="customer-input" style="width:100%;" placeholder="https://docs.google.com/spreadsheets/d/.../edit" />
         </div>
         <div>
@@ -758,7 +997,7 @@
     </div>
   </div>
 
-  <!-- STAFF CUSTOMER NOTE MODAL (Add/edit notes about a customer after an order goes through) -->
+  <!-- STAFF CUSTOMER NOTE MODAL -->
   <div class="modal-backdrop" id="customerNoteModal">
     <div class="modal-box">
       <div class="modal-head">
@@ -808,7 +1047,6 @@
       <div class="modal-body">
         <div id="cancelOrderSummaryBox" style="background:var(--cream);border:1.5px solid var(--border);border-radius:12px;padding:11px 13px;font-size:13.5px;"></div>
 
-        <!-- High-friction financial warning + safe "Mark Completed Instead" escape hatch for paid orders -->
         <div id="voidDangerCallout" class="void-danger-callout" style="display:none;">
           <div class="void-danger-headline">⚠️ STOP — THIS ERASES <span id="voidDangerAmount">₱0</span> FROM DAILY SALES!</div>
           <div class="void-danger-copy">
@@ -820,7 +1058,6 @@
           </button>
         </div>
 
-        <!-- Circuit breaker when 2+ paid orders have already been voided on the same day -->
         <div id="massVoidAlertBox" class="mass-void-alert" style="display:none;">
           <div style="font-weight:900;font-size:13.5px;color:#7f1d1d;">
             🚨 ANOMALY ALERT: <span id="massVoidCountLabel">2</span> sales have ALREADY been voided on <span id="massVoidDateLabel">today</span>!
@@ -867,7 +1104,7 @@
     </div>
   </div>
 
-  <!-- UNVOID / RESTORE VOIDED ORDER(S) MODAL (REQUIRES STAFF PIN RE-ENTRY) -->
+  <!-- UNVOID / RESTORE VOIDED ORDER(S) MODAL -->
   <div class="modal-backdrop" id="unvoidOrderModal">
     <div class="modal-box" style="max-width:500px;">
       <div class="modal-head" style="background:var(--green);">
@@ -951,6 +1188,85 @@
     </div>
   </div>
 
+  <!-- ADMIN EDIT MODE PIN UNLOCK MODAL (10-MINUTE AUTO-LOCKING GUARD) -->
+  <div class="modal-backdrop" id="adminUnlockModal">
+    <div class="modal-box" style="max-width:440px;">
+      <div class="modal-head">
+        <h3>🔐 Admin Authorization Required</h3>
+        <button class="modal-close" id="closeAdminUnlockModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <form id="adminUnlockForm" style="display:flex;flex-direction:column;margin:0;">
+        <div class="modal-body">
+          <div id="adminUnlockActionDesc" style="font-size:13.5px;color:var(--text-muted);line-height:1.45;">
+            Enter your Staff / Owner PIN to unlock core menu &amp; system settings for 10 minutes.
+          </div>
+          <div id="adminUnlockMockHint" style="display:none;background:#fff8eb;border:1.5px solid #f0cf8e;color:#854d0e;padding:8px 11px;border-radius:10px;font-size:12px;font-weight:700;">
+            🧪 Sandbox Preview: Enter any 4+ digit PIN (e.g. <strong>1234</strong>) to test unlocking Admin Mode.
+          </div>
+          <div>
+            <label class="mod-group-title" for="adminUnlockPinInput" style="display:block;">Staff / Owner PIN *</label>
+            <div style="position:relative;display:flex;align-items:center;">
+              <input type="password" id="adminUnlockPinInput" class="customer-input" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password" placeholder="Enter PIN" style="width:100%;text-align:center;font-size:18px;letter-spacing:3px;padding-right:44px;" />
+              <button type="button" data-togglepin="adminUnlockPinInput" title="Show or hide typed PIN" style="position:absolute;right:8px;border:none;background:transparent;font-size:17px;cursor:pointer;padding:6px;opacity:0.72;">👁</button>
+            </div>
+          </div>
+          <div id="adminUnlockError" class="field-error-msg" style="display:none;margin-top:0;"></div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn-secondary" id="cancelAdminUnlockBtn">Cancel</button>
+          <button type="submit" class="btn-primary" id="confirmAdminUnlockBtn">🔓 Verify PIN &amp; Unlock</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- UNIVERSAL HIGH-FRICTION PROTECTED ACTION & ROLLBACK MODAL -->
+  <div class="modal-backdrop" id="dangerActionModal">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="modal-head danger-head" id="dangerActionModalHead">
+        <h3 id="dangerActionModalTitle">⚠️ Confirm Protected Action</h3>
+        <button class="modal-close" id="closeDangerActionModal" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div id="dangerActionSummaryBox" style="background:var(--cream-elevated);border:1.5px solid var(--border);border-radius:12px;padding:11px 14px;font-size:13.5px;line-height:1.45;"></div>
+
+        <div id="dangerAutoSnapshotBadge" class="auto-snap-assurance" style="display:none;">
+          <span>🛡️</span>
+          <span><strong>Safe Rollback Guaranteed:</strong> Your current state will be automatically saved to <em>Backups &amp; Rollback</em> right before this change runs.</span>
+        </div>
+
+        <div id="dangerActionCallout" class="void-danger-callout" style="display:none;"></div>
+
+        <div id="dangerTypeWordWrap" style="display:none;">
+          <div id="dangerTypeWordPrompt" style="font-size:12.5px;color:#7f1d1d;margin-bottom:6px;line-height:1.4;"></div>
+          <input type="text" id="dangerTypeWordInput" class="customer-input" style="width:100%;border-color:#dc2626;font-weight:800;letter-spacing:1.2px;" maxlength="28" autocomplete="off" />
+        </div>
+
+        <label id="dangerConfirmCheckWrap" class="void-confirm-check" style="display:none;">
+          <input type="checkbox" id="dangerConfirmCheckbox" />
+          <span id="dangerConfirmCheckText">I confirm I want to proceed with this change.</span>
+        </label>
+
+        <div id="dangerPinWrap" style="display:none;">
+          <label class="mod-group-title" for="dangerStaffPinInput" style="display:block;">🔐 Enter Staff PIN to Authorize *</label>
+          <div id="dangerPinMockHint" style="display:none;font-size:11.5px;color:#854d0e;font-weight:700;margin-bottom:6px;">
+            🧪 Sandbox Preview: Enter any 4+ digit PIN (e.g. 1234) to confirm.
+          </div>
+          <div style="position:relative;display:flex;align-items:center;">
+            <input type="password" id="dangerStaffPinInput" class="customer-input" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password" placeholder="Enter Staff PIN" style="width:100%;text-align:center;font-size:18px;letter-spacing:2.5px;padding-right:44px;" />
+            <button type="button" data-togglepin="dangerStaffPinInput" title="Show or hide typed PIN" style="position:absolute;right:8px;border:none;background:transparent;font-size:17px;cursor:pointer;padding:6px;opacity:0.72;">👁</button>
+          </div>
+        </div>
+
+        <div id="dangerActionError" class="field-error-msg" style="display:none;margin-top:0;"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-secondary" id="cancelDangerActionBtn">Cancel — Keep Safe</button>
+        <button type="button" class="btn-primary" id="confirmDangerActionBtn">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Printable Container for QR Standee or Order Slip -->
   <div id="printableArea" style="display:none;"></div>
 
@@ -958,11 +1274,12 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="firebase-config.js?v=40"></script>
-  <script src="cloud-sync.js?v=40"></script>
-  <script src="menu-data.js?v=40"></script>
-  <script src="qrcode-gen.js?v=40"></script>
-  <script src="thermal-printer.js?v=40"></script>
-  <script src="pos.js?v=40"></script>
+  <script src="firebase-config.js?v=42"></script>
+  <script src="cloud-sync.js?v=42"></script>
+  <script src="menu-data.js?v=42"></script>
+  <script src="qrcode-gen.js?v=42"></script>
+  <script src="thermal-printer.js?v=42"></script>
+  <script src="state-safety.js?v=42"></script>
+  <script src="pos.js?v=42"></script>
 </body>
 </html>

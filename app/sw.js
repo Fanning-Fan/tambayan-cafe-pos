@@ -1,4 +1,4 @@
-const CACHE_NAME = "tambayan-pos-v40";
+const CACHE_NAME = "tambayan-pos-v42";
 const ASSETS = [
   "./",
   "./index.html",
@@ -9,6 +9,7 @@ const ASSETS = [
   "./menu-data.js",
   "./qrcode-gen.js",
   "./thermal-printer.js",
+  "./state-safety.js",
   "./pos.js",
   "./qr-menu.js",
   "./manifest.json",
